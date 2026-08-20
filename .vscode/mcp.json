@@ -1,0 +1,22 @@
+{
+	"servers": {
+		"aps-mcp-server-local": {
+			"type": "stdio",
+			"command": "npm",
+			"args": [
+				"start"
+			],
+			"cwd": "${workspaceFolder}/aps-mcp-server-local",
+			"envFile": "${workspaceFolder}/aps-mcp-server-local/.env.3lo"
+		},
+		"aps-mcp-server-remote-proxy": {
+			"url": "http://localhost:8082/mcp",
+			"type": "http"
+		},
+		"aps-mcp-server-remote-auth0": {
+			"url": "http://localhost:3000/mcp",
+			"type": "http"
+		}
+	},
+	"inputs": []
+}

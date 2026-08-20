@@ -1,0 +1,14 @@
+{
+  "name": "aps-mcp-auth-examples",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "aps-mcp-server-local",
+    "aps-mcp-server-remote-auth0",
+    "aps-mcp-server-remote-proxy"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
