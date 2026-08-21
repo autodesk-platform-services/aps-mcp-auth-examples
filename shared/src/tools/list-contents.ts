@@ -5,10 +5,7 @@ import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 const inputSchema = z.object({
     hubId: z.string().nonempty().describe('The ID of the hub the project belongs to (as returned by "list-projects").'),
     projectId: z.string().nonempty().describe('The ID of the project to list contents of (as returned by "list-projects").'),
-    folderId: z
-        .string()
-        .optional()
-        .describe("The URN of the folder to list contents of. Omit to list the project's top-level folders."),
+    folderId: z.string().optional().describe("The URN of the folder to list contents of. Omit to list the project's top-level folders."),
 });
 type ListContentsInput = z.infer<typeof inputSchema>;
 
@@ -49,8 +46,7 @@ export const listContentsTool = {
     name: "list-contents",
     config: {
         title: "List APS project contents",
-        description:
-            "Lists the top-level folders of an APS project, or the contents (subfolders and items) of a specific folder within it.",
+        description: "Lists the top-level folders of an APS project, or the contents (subfolders and items) of a specific folder within it.",
         inputSchema,
         annotations: { readOnlyHint: true },
     },

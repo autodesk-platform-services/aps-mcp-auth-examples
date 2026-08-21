@@ -1,17 +1,17 @@
 import { AppAuthProvider } from "./app-auth-provider.js";
 import { PkceAuthProvider } from "./pkce-auth-provider.js";
 import { ServiceAuthProvider } from "./service-auth-provider.js";
+import { ThreeLeggedAuthProvider } from "./three-legged-auth-provider.js";
 import { UserAuthProvider } from "./user-auth-provider.js";
 import type { ApsAuthConfig } from "../config/aps-auth-config.js";
 
 /**
- * Instantiates the auth provider implied by `config`. For 2LO/SSA the result is
- * ready to use immediately. For 3LO/PKCE the result still needs a user to sign in
- * (see `UserAuthProvider.generateAuthUrl`/`exchangeCode`, or the same methods on
- * `PkceAuthProvider`) before `getAccessToken()` will succeed - this factory only
- * constructs it, it does not drive the login flow.
+ * Instantiates the auth provider implied by `config`. 2LO/SSA are ready immediately;
+ * 3LO/PKCE return a {@link ThreeLeggedAuthProvider} that still needs a user to sign in.
+ * Test the result with `instanceof ThreeLeggedAuthProvider` rather than re-inspecting
+ * `config.mode`, so 3LO and PKCE stay on one path and no cast is needed.
  */
-export function createApsAuthProvider(config: ApsAuthConfig): AppAuthProvider | UserAuthProvider | PkceAuthProvider | ServiceAuthProvider {
+export function createApsAuthProvider(config: ApsAuthConfig): AppAuthProvider | ThreeLeggedAuthProvider | ServiceAuthProvider {
     switch (config.mode) {
         case "2lo":
             return new AppAuthProvider(config.clientId, config.clientSecret!);

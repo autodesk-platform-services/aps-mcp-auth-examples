@@ -95,9 +95,21 @@ def build_app() -> FastMCP:
 
 
 def _is_authorized(request: Request) -> bool:
+    """Checks the HTTP Basic credentials on an /internal/exchange call.
+
+    Malformed input must return False, never raise: this endpoint is reachable by anyone
+    who can route to the proxy, so an exception would turn garbage into a 500 not a 401.
+    """
     header = request.headers.get("authorization", "")
-    if not header.startswith("Basic "):
+    # RFC 7235 makes the auth scheme case-insensitive.
+    scheme, _, encoded = header.partition(" ")
+    if scheme.lower() != "basic":
         return False
-    decoded = base64.b64decode(header.removeprefix("Basic ")).decode("utf-8")
+    try:
+        # binascii.Error and UnicodeDecodeError are both ValueError subclasses.
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except ValueError:
+        return False
     expected = f"{config.client_id}:{config.client_secret}"
-    return hmac.compare_digest(decoded, expected)
+    # Compare as bytes: compare_digest rejects str operands that aren't ASCII-only.
+    return hmac.compare_digest(decoded.encode("utf-8"), expected.encode("utf-8"))

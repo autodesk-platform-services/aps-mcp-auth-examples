@@ -53,7 +53,7 @@ sequenceDiagram
     Note over S,X: MCP server ↔ proxy (server-to-server, every request)
     S->>X: POST /internal/exchange<br/>(Basic auth, shared APS client credentials)
     X-->>S: { active, scope, upstream_access_token, ... }
-    S->>S: 3lo: use upstream_access_token directly<br/>2lo/ssa: ignore it, use own shared AppAuthProvider/ServiceAuthProvider
+    S->>S: 3lo/pkce: use upstream_access_token directly<br/>2lo/ssa: ignore it, use own shared AppAuthProvider/ServiceAuthProvider
     end
 
     S->>P: call Data Management API with APS token
@@ -68,13 +68,21 @@ own AS→APS bridge — that's its whole purpose, and it doesn't have an
 `APS_AUTH_MODE` switch of its own. What *this* server does with the exchange's
 result depends on its own `APS_AUTH_MODE`:
 
-- **`3lo`** — uses the real, per-user APS access token the proxy obtained via
-  `/internal/exchange`, cached briefly in memory keyed by the MCP bearer token.
+- **`3lo` / `pkce`** — uses the real, per-user APS access token the proxy obtained
+  via `/internal/exchange`, cached briefly in memory keyed by the MCP bearer token.
+  These two are indistinguishable from here: the user-facing flow happens entirely
+  inside the proxy, and this server only ever sees the resulting token. If an
+  exchange comes back without one, the request is rejected with a 401 rather than
+  quietly falling back to an app-wide identity.
 - **`2lo` / `ssa`** — still calls `/internal/exchange` on every request (it's the
   only way to confirm the bearer token is one the proxy actually issued), but
   ignores the APS token it returns and calls APS with its own shared
   `AppAuthProvider`/`ServiceAuthProvider` instead, since those credentials don't
   depend on which MCP user is calling.
+
+The exchange cache is a `TtlMap` (15 min), so entries for bearer tokens that are
+never presented again are reclaimed instead of accumulating. Each cached entry is
+still re-validated against its own expiry on every read.
 
 ## Running it
 

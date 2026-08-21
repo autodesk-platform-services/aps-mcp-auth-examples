@@ -60,3 +60,18 @@ README (in-memory-only state with no horizontal-scaling story, a simplified
 CIMD fetch without full SSRF hardening in the OAuth proxy example, etc.).
 Don't copy the security-relevant bits verbatim into production without reading
 those notes.
+
+Two more that apply to the shared tools rather than to any one example:
+
+- **No pagination.** The Data Management API returns hubs, projects and folder
+  contents one page at a time; `list-projects` and `list-contents` read only the
+  first page, so a large account silently sees a truncated list. A real
+  implementation follows the `links.next` cursor until it's absent.
+- **Unbounded fan-out.** `list-projects` issues one `getHubProjects` call per hub
+  concurrently. Fine for the handful of hubs a typical account has; with many
+  hubs it will hit APS rate limits, so cap the concurrency.
+
+All in-memory caches (per-user auth providers, pending sign-ins, token exchanges)
+are `TtlMap`s rather than plain `Map`s, so a long-running process doesn't grow
+without bound. They're still per-instance: scaling out means moving them to a
+shared store.

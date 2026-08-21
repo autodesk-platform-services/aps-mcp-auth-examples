@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { importPKCS8, SignJWT } from "jose";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
+import { EXPIRY_SAFETY_MARGIN_MS } from "./three-legged-auth-provider.js";
 
 const TOKEN_ENDPOINT = "https://developer.api.autodesk.com/authentication/v2/token";
 const JWT_BEARER_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const DEFAULT_SCOPES = ["data:read"];
-
-// Refresh a bit before actual expiry to avoid handing out a token that expires mid-request.
-const EXPIRY_SAFETY_MARGIN_MS = 60_000;
 
 interface TokenResponse {
     access_token: string;
@@ -24,7 +22,8 @@ interface TokenResponse {
  * create a service account and register its public key with APS.
  */
 export class ServiceAuthProvider implements IAuthenticationProvider {
-    private readonly cache = new Map<string, { accessToken: string; expiresAt: number }>();
+    // Caches the in-flight promise, not the token, so concurrent calls share one assertion.
+    private readonly cache = new Map<string, Promise<{ accessToken: string; expiresAt: number }>>();
 
     constructor(
         private readonly clientId: string,
@@ -36,9 +35,25 @@ export class ServiceAuthProvider implements IAuthenticationProvider {
     async getAccessToken(scopes: string[] = DEFAULT_SCOPES): Promise<string> {
         const cacheKey = [...scopes].sort().join("+");
         const cached = this.cache.get(cacheKey);
-        if (cached && cached.expiresAt > Date.now() + EXPIRY_SAFETY_MARGIN_MS) {
-            return cached.accessToken;
+        if (cached) {
+            const entry = await cached.catch(() => undefined);
+            if (entry && entry.expiresAt > Date.now() + EXPIRY_SAFETY_MARGIN_MS) {
+                return entry.accessToken;
+            }
         }
+
+        const pending = this.fetchToken(scopes);
+        this.cache.set(cacheKey, pending);
+        // Don't cache a failure.
+        pending.catch(() => {
+            if (this.cache.get(cacheKey) === pending) {
+                this.cache.delete(cacheKey);
+            }
+        });
+        return (await pending).accessToken;
+    }
+
+    private async fetchToken(scopes: string[]): Promise<{ accessToken: string; expiresAt: number }> {
         const assertion = await this.createAssertion(scopes);
         const response = await fetch(TOKEN_ENDPOINT, {
             method: "POST",
@@ -53,9 +68,7 @@ export class ServiceAuthProvider implements IAuthenticationProvider {
             throw new Error(`SSA token exchange failed with HTTP ${response.status}: ${await response.text()}`);
         }
         const token = (await response.json()) as TokenResponse;
-        const entry = { accessToken: token.access_token, expiresAt: Date.now() + token.expires_in * 1000 };
-        this.cache.set(cacheKey, entry);
-        return entry.accessToken;
+        return { accessToken: token.access_token, expiresAt: Date.now() + token.expires_in * 1000 };
     }
 
     private async createAssertion(scopes: string[]): Promise<string> {

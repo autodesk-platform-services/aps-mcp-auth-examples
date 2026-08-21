@@ -13,11 +13,19 @@ Two independent OAuth relationships meet here, and they never mix:
   the IdP remains the authorization server.
 - **Layer 2** (this server ↔ APS): controlled by `APS_AUTH_MODE`. For `2lo`/`ssa`
   there's a single app-/service-wide APS identity shared by every caller. For
-  `3lo`, each IdP user gets their own `UserAuthProvider`, cached in memory keyed
-  by the IdP subject (`sub` claim) — the first time a given user calls a tool
-  without one, they get back a plain-text sign-in link instead of data; once they
-  complete APS's own 3-legged consent out-of-band (`GET /auth/callback`), retrying
-  the same tool call works.
+  `3lo`/`pkce`, each IdP user gets their own `UserAuthProvider`/`PkceAuthProvider`,
+  cached in memory keyed by the IdP subject (`sub` claim) — the first time a given
+  user calls a tool without one, they get back a plain-text sign-in link instead of
+  data; once they complete APS's own 3-legged consent out-of-band
+  (`GET /auth/callback`), retrying the same tool call works.
+
+  A token without a `sub` claim is rejected outright: keying on a missing subject
+  would silently collapse every such caller onto one shared APS identity.
+
+  The per-user cache is an idle-expiring `TtlMap` (12 h, sliding), so a process
+  that runs for weeks doesn't accumulate refresh tokens for users who never come
+  back. Pending sign-ins expire after 10 minutes, comfortably outliving the
+  5-minute APS authorization code they correspond to.
 
 The Layer-1 token is **never** forwarded to APS.
 
@@ -82,11 +90,16 @@ Okta, Entra ID, Keycloak, ...).
    the **Resource Parameter Compatibility Profile**.
 3. Grant the MCP client(s) you intend to use access to this API.
 
-## Setting up APS 3-legged OAuth (Layer 2, `APS_AUTH_MODE=3lo`)
+## Setting up APS 3-legged OAuth (Layer 2, `APS_AUTH_MODE=3lo` or `pkce`)
 
 1. Reuse or create a **Traditional Web App** at https://aps.autodesk.com/myapps.
 2. Add `<PUBLIC_URL>/auth/callback` to its allowed callback URLs.
 3. Set `APS_CLIENT_ID`, `APS_CLIENT_SECRET`, `APS_CALLBACK_URL` in `.env`.
+
+For `pkce`, omit `APS_CLIENT_SECRET` — each sign-in is proved with a per-login
+`code_verifier`/`code_challenge` pair instead. Both modes are driven through the
+same relay and the same `/auth/callback`; they differ only in how this server
+proves its identity to APS when redeeming the code.
 
 The per-user APS token cache is kept in memory for this example — swap it for
 Redis (or similar) in production, and note this server cannot be horizontally

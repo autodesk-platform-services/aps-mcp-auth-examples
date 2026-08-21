@@ -1,4 +1,7 @@
-export type ApsAuthMode = "2lo" | "3lo" | "pkce" | "ssa";
+import { requireEnv, requireUrl } from "./env.js";
+
+export const APS_AUTH_MODES = ["2lo", "3lo", "pkce", "ssa"] as const;
+export type ApsAuthMode = (typeof APS_AUTH_MODES)[number];
 
 export interface ApsAuthConfig {
     mode: ApsAuthMode;
@@ -13,56 +16,25 @@ export interface ApsAuthConfig {
     privateKey?: string;
 }
 
-export function required(env: NodeJS.ProcessEnv, name: string): string {
-    const value = env[name];
-    if (!value) {
-        throw new Error(`Missing required environment variable: ${name}`);
-    }
-    return value;
+/**
+ * `true` for the modes where the APS identity belongs to an individual signed-in
+ * Autodesk user (and therefore has to be established per caller, interactively)
+ * rather than to the application itself.
+ */
+export function isDelegatedMode(mode: ApsAuthMode): boolean {
+    return mode === "3lo" || mode === "pkce";
 }
 
 /**
- * Parses `value` as a URL, requiring an explicit http:// or https:// scheme. Fails
- * fast (logs and exits) so a malformed URL is caught at startup rather than
- * surfacing as a cryptic error deep inside request handling.
+ * Reads and validates the `APS_AUTH_MODE` switch on its own, for servers that need
+ * to know the mode before deciding which other variables are relevant.
  */
-export function validateUrl(value: string, name: string): URL {
-    let url: URL;
-    try {
-        url = new URL(value);
-    } catch {
-        console.error(`${name} must be a full URL including scheme, e.g. https://your-server.example.com or http://localhost:8081. Got: ${value}`);
-        process.exit(1);
+export function readApsAuthMode(env: NodeJS.ProcessEnv = process.env): ApsAuthMode {
+    const mode = env.APS_AUTH_MODE ?? "2lo";
+    if (!APS_AUTH_MODES.includes(mode as ApsAuthMode)) {
+        throw new Error(`Unknown APS_AUTH_MODE "${mode}"; expected one of: ${APS_AUTH_MODES.join(", ")}.`);
     }
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-        console.error(`${name} must use http:// or https://. Got: ${value}`);
-        process.exit(1);
-    }
-    return url;
-}
-
-/** Like {@link required}, but also validates the value is a well-formed http(s) URL. */
-export function requireUrl(env: NodeJS.ProcessEnv, name: string): URL {
-    return validateUrl(required(env, name), name);
-}
-
-/**
- * Parses `value` as a finite number. Fails fast (logs and exits) so a malformed
- * value (e.g. resulting in `NaN`) is caught at startup rather than surfacing as a
- * cryptic error deep inside request handling.
- */
-export function validateNumber(value: string, name: string): number {
-    const num = Number(value);
-    if (!Number.isFinite(num)) {
-        console.error(`${name} must be a number. Got: ${value}`);
-        process.exit(1);
-    }
-    return num;
-}
-
-/** Like {@link required}, but also validates the value is a well-formed number. */
-export function requireNumber(env: NodeJS.ProcessEnv, name: string): number {
-    return validateNumber(required(env, name), name);
+    return mode as ApsAuthMode;
 }
 
 /**
@@ -71,17 +43,17 @@ export function requireNumber(env: NodeJS.ProcessEnv, name: string): number {
  * misconfiguration is caught at startup rather than on the first tool call.
  */
 export function readApsAuthConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ApsAuthConfig {
-    const mode = (env.APS_AUTH_MODE ?? "2lo") as ApsAuthMode;
-    const clientId = required(env, "APS_CLIENT_ID");
+    const mode = readApsAuthMode(env);
+    const clientId = requireEnv(env, "APS_CLIENT_ID");
 
     switch (mode) {
         case "2lo":
-            return { mode, clientId, clientSecret: required(env, "APS_CLIENT_SECRET") };
+            return { mode, clientId, clientSecret: requireEnv(env, "APS_CLIENT_SECRET") };
         case "3lo":
             return {
                 mode,
                 clientId,
-                clientSecret: required(env, "APS_CLIENT_SECRET"),
+                clientSecret: requireEnv(env, "APS_CLIENT_SECRET"),
                 callbackUrl: requireUrl(env, "APS_CALLBACK_URL").toString(),
             };
         case "pkce":
@@ -91,11 +63,9 @@ export function readApsAuthConfigFromEnv(env: NodeJS.ProcessEnv = process.env): 
             return {
                 mode,
                 clientId,
-                serviceAccountId: required(env, "APS_SA_ID"),
-                keyId: required(env, "APS_SA_KEY_ID"),
-                privateKey: required(env, "APS_SA_PRIVATE_KEY").replace(/\\n/g, "\n"),
+                serviceAccountId: requireEnv(env, "APS_SA_ID"),
+                keyId: requireEnv(env, "APS_SA_KEY_ID"),
+                privateKey: requireEnv(env, "APS_SA_PRIVATE_KEY").replace(/\\n/g, "\n"),
             };
-        default:
-            throw new Error(`Unknown APS_AUTH_MODE "${mode}"; expected one of: 2lo, 3lo, pkce, ssa.`);
     }
 }

@@ -2,46 +2,50 @@ import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import {
     createApsAuthProvider,
-    StaticAuthProvider,
-    required,
+    isDelegatedMode,
+    readApsAuthConfigFromEnv,
+    readApsAuthMode,
+    requireEnv,
+    requireNumber,
     requireUrl,
-    validateUrl,
-    validateNumber,
+    StaticAuthProvider,
+    TtlMap,
     type ApsAuthMode,
 } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
-// Public-facing URL of the simple-oauth-proxy service (used in discovery metadata a
-// client will resolve) vs. its internal URL (used only for the private
-// server-to-server /internal/exchange call) - these can differ, e.g. behind a
-// container network where this server reaches the proxy by service name.
-export const AUTH_PROXY_ISSUER_URL = requireUrl(process.env, "AUTH_PROXY_ISSUER_URL").origin;
-export const AUTH_PROXY_INTERNAL_URL = process.env.AUTH_PROXY_INTERNAL_URL
-    ? validateUrl(process.env.AUTH_PROXY_INTERNAL_URL, "AUTH_PROXY_INTERNAL_URL").origin
-    : AUTH_PROXY_ISSUER_URL;
-export const PUBLIC_URL = requireUrl(process.env, "PUBLIC_URL").origin;
-export const PORT = process.env.PORT ? validateNumber(process.env.PORT, "PORT") : 8082;
+export interface ProxyConfig {
+    /** Public-facing URL of the simple-oauth-proxy service, as used in discovery metadata a client will resolve. */
+    authProxyIssuerUrl: URL;
+    /** Internal URL for the private `/internal/exchange` call; may differ from the issuer URL. */
+    authProxyInternalUrl: URL;
+    /** This server's own public base URL. */
+    publicUrl: URL;
+    port: number;
+    apsAuthMode: ApsAuthMode;
+    /** Shared with the proxy (same APS app); doubles as the Basic auth credentials on /internal/exchange. */
+    exchangeClientId: string;
+    exchangeClientSecret: string;
+    /** One shared APS identity for 2LO/SSA; undefined for 3LO/PKCE, which use the exchange's token. */
+    sharedApsProvider?: IAuthenticationProvider;
+}
 
-export const APS_AUTH_MODE = (process.env.APS_AUTH_MODE ?? "2lo") as ApsAuthMode;
-export const APS_CLIENT_ID = required(process.env, "APS_CLIENT_ID");
-export const APS_CLIENT_SECRET = required(process.env, "APS_CLIENT_SECRET"); // shared with the proxy; used for Basic auth on /internal/exchange
-
-// One shared APS identity for 2LO/SSA - never used in 3LO/PKCE mode, where each
-// request's APS identity instead comes from the proxy's exchange response.
-export const sharedApsProvider =
-    APS_AUTH_MODE === "3lo"
-        ? undefined
-        : createApsAuthProvider(
-              APS_AUTH_MODE === "ssa"
-                  ? {
-                        mode: "ssa",
-                        clientId: APS_CLIENT_ID,
-                        serviceAccountId: required(process.env, "APS_SA_ID"),
-                        keyId: required(process.env, "APS_SA_KEY_ID"),
-                        privateKey: required(process.env, "APS_SA_PRIVATE_KEY").replace(/\\n/g, "\n"),
-                    }
-                  : { mode: "2lo", clientId: APS_CLIENT_ID, clientSecret: APS_CLIENT_SECRET },
-          );
+export function readProxyConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
+    const authProxyIssuerUrl = requireUrl(env, "AUTH_PROXY_ISSUER_URL");
+    const apsAuthMode = readApsAuthMode(env);
+    return {
+        authProxyIssuerUrl,
+        authProxyInternalUrl: env.AUTH_PROXY_INTERNAL_URL ? requireUrl(env, "AUTH_PROXY_INTERNAL_URL") : authProxyIssuerUrl,
+        publicUrl: requireUrl(env, "PUBLIC_URL"),
+        port: requireNumber(env, "PORT", 8082),
+        apsAuthMode,
+        exchangeClientId: requireEnv(env, "APS_CLIENT_ID"),
+        exchangeClientSecret: requireEnv(env, "APS_CLIENT_SECRET"),
+        // 3LO/PKCE get their token from the exchange, so no provider is built here. 2LO/SSA
+        // reuse the same env reader as every other example. See this folder's README.
+        sharedApsProvider: isDelegatedMode(apsAuthMode) ? undefined : createApsAuthProvider(readApsAuthConfigFromEnv(env)),
+    };
+}
 
 // Result of a successful /internal/exchange call, as cached per MCP token below.
 interface ExchangeResult {
@@ -51,22 +55,22 @@ interface ExchangeResult {
     apsExpiresAt: number;
     mcpExpiresAt: number;
 }
+
 // Re-exchange this long before the upstream APS token actually expires, to avoid using a stale one.
 const EXCHANGE_GRACE_MS = 60_000;
+
+/** Retention bound only - validity is still re-checked per read against the token's own expiry. */
+const EXCHANGE_CACHE_TTL_MS = 15 * 60_000;
 
 /**
  * Builds a verifier that confirms a bearer token was actually issued by
  * simple-oauth-proxy, by exchanging it via the proxy's `/internal/exchange`
  * endpoint (with a short local cache, so this doesn't happen on every request).
  */
-export function createTokenExchangeVerifier(opts: {
-    authProxyInternalUrl: string;
-    apsAuthMode: ApsAuthMode;
-    apsClientId: string;
-    apsClientSecret: string;
-    sharedApsProvider?: IAuthenticationProvider;
-}): OAuthTokenVerifier {
-    const exchangeCache = new Map<string, ExchangeResult>();
+export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVerifier {
+    const exchangeCache = new TtlMap<ExchangeResult>({ ttlMs: EXCHANGE_CACHE_TTL_MS });
+    const exchangeUrl = new URL("/internal/exchange", config.authProxyInternalUrl);
+    const basicAuth = Buffer.from(`${config.exchangeClientId}:${config.exchangeClientSecret}`).toString("base64");
 
     async function exchangeToken(mcpToken: string): Promise<ExchangeResult> {
         // Reuse a cached exchange only if both the MCP token and the upstream APS token are still comfortably valid.
@@ -75,8 +79,7 @@ export function createTokenExchangeVerifier(opts: {
             return cached;
         }
 
-        const basicAuth = Buffer.from(`${opts.apsClientId}:${opts.apsClientSecret}`).toString("base64");
-        const response = await fetch(`${opts.authProxyInternalUrl}/internal/exchange`, {
+        const response = await fetch(exchangeUrl, {
             method: "POST",
             headers: { authorization: `Basic ${basicAuth}`, "content-type": "application/x-www-form-urlencoded" },
             body: new URLSearchParams({ token: mcpToken }).toString(),
@@ -111,12 +114,19 @@ export function createTokenExchangeVerifier(opts: {
 
     return {
         async verifyAccessToken(token) {
-            // Always exchange - it's the only way this server can confirm the proxy
-            // actually issued this bearer token, even in 2LO/SSA mode where the
-            // returned aps_access_token itself goes unused below.
+            // Always exchange: it's the only proof the proxy issued this token, even in
+            // 2LO/SSA where the returned APS token goes unused.
             const exchanged = await exchangeToken(token);
-            const authProvider: IAuthenticationProvider =
-                opts.apsAuthMode === "3lo" ? new StaticAuthProvider(exchanged.apsAccessToken) : opts.sharedApsProvider!;
+
+            // 3LO and PKCE look identical here: the user-facing flow happened inside the proxy.
+            if (config.sharedApsProvider === undefined && !exchanged.apsAccessToken) {
+                throw new OAuthError(
+                    OAuthErrorCode.InvalidToken,
+                    `APS_AUTH_MODE=${config.apsAuthMode} expects a per-user APS token, but the exchange returned none.`,
+                );
+            }
+            const authProvider = config.sharedApsProvider ?? new StaticAuthProvider(exchanged.apsAccessToken);
+
             return {
                 token,
                 clientId: exchanged.clientId,
