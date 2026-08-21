@@ -17,6 +17,9 @@
     "@aps_sdk/data-management": "^1.1.4",
     "@modelcontextprotocol/server": "^2.0.0",
     "jose": "^6.2.3",
+    "lru-cache": "^11.5.2",
+    "oauth4webapi": "^3.8.7",
+    "pkce-challenge": "^6.0.0",
     "zod": "^4.2.0"
   },
   "devDependencies": {

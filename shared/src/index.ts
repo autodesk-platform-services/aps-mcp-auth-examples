@@ -6,6 +6,11 @@ export { StaticAuthProvider } from "./auth/static-auth-provider.js";
 export { NotSignedInError, ThreeLeggedAuthProvider } from "./auth/three-legged-auth-provider.js";
 export { createApsAuthProvider } from "./auth/auth-provider-factory.js";
 export {
+    startCallbackServer,
+    type CallbackServer,
+    type CallbackServerOptions,
+} from "./auth/callback-server.js";
+export {
     type ApsAuthMode,
     type ApsAuthConfig,
     APS_AUTH_MODES,
@@ -15,7 +20,6 @@ export {
 } from "./config/aps-auth-config.js";
 export { requireEnv, requireUrl, requireNumber } from "./config/env.js";
 
-export { TtlMap } from "./util/ttl-map.js";
 export { fetchOAuthMetadata } from "./util/fetch-oauth-metadata.js";
 
 export { listProjectsTool } from "./tools/list-projects.js";

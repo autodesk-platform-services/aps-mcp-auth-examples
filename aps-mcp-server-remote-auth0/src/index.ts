@@ -49,7 +49,7 @@ async function main(): Promise<void> {
     // can discover it and obtain Auth0-issued access tokens for /mcp.
     app.use(
         mcpAuthMetadataRouter({
-            oauthMetadata: await fetchOAuthMetadata(`${AUTH0_ISSUER}.well-known/openid-configuration`),
+            oauthMetadata: await fetchOAuthMetadata(AUTH0_ISSUER),
             resourceServerUrl: MCP_SERVER_URL,
             resourceName: MCP_SERVER_NAME,
         }),

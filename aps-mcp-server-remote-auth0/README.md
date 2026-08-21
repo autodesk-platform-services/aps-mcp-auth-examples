@@ -22,10 +22,10 @@ Two independent OAuth relationships meet here, and they never mix:
   A token without a `sub` claim is rejected outright: keying on a missing subject
   would silently collapse every such caller onto one shared APS identity.
 
-  The per-user cache is an idle-expiring `TtlMap` (12 h, sliding), so a process
-  that runs for weeks doesn't accumulate refresh tokens for users who never come
-  back. Pending sign-ins expire after 10 minutes, comfortably outliving the
-  5-minute APS authorization code they correspond to.
+  The per-user cache is an idle-expiring `lru-cache` (12 h TTL, refreshed on every
+  access), so a process that runs for weeks doesn't accumulate refresh tokens for
+  users who never come back. Pending sign-ins expire after 10 minutes, comfortably
+  outliving the 5-minute APS authorization code they correspond to.
 
 The Layer-1 token is **never** forwarded to APS.
 

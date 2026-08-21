@@ -12,7 +12,8 @@
     "@modelcontextprotocol/express": "^2.0.0",
     "@modelcontextprotocol/node": "^2.0.0",
     "@modelcontextprotocol/server": "^2.0.0",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "lru-cache": "^11.5.2"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",

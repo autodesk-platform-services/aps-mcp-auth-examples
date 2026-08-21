@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { importPKCS8, SignJWT } from "jose";
+import { LRUCache } from "lru-cache";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { EXPIRY_SAFETY_MARGIN_MS } from "./three-legged-auth-provider.js";
 
@@ -22,8 +23,32 @@ interface TokenResponse {
  * create a service account and register its public key with APS.
  */
 export class ServiceAuthProvider implements IAuthenticationProvider {
-    // Caches the in-flight promise, not the token, so concurrent calls share one assertion.
-    private readonly cache = new Map<string, Promise<{ accessToken: string; expiresAt: number }>>();
+    // Keyed by sorted scope string; see AppAuthProvider for how lru-cache's fetch()
+    // dedupes concurrent requests, drops a failed one instead of caching it, and takes
+    // its per-entry `ttl` from the token's own `expires_in` (set inside fetchMethod below).
+    private readonly cache = new LRUCache<string, string, string[]>({
+        max: 10,
+        ttl: EXPIRY_SAFETY_MARGIN_MS,
+        ttlAutopurge: true,
+        fetchMethod: async (_cacheKey, _staleValue, { context: scopes, options }) => {
+            const assertion = await this.createAssertion(scopes);
+            const response = await fetch(TOKEN_ENDPOINT, {
+                method: "POST",
+                headers: { "content-type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({
+                    grant_type: JWT_BEARER_GRANT_TYPE,
+                    assertion,
+                    scope: scopes.join(" "),
+                }),
+            });
+            if (!response.ok) {
+                throw new Error(`SSA token exchange failed with HTTP ${response.status}: ${await response.text()}`);
+            }
+            const token = (await response.json()) as TokenResponse;
+            options.ttl = token.expires_in * 1000 - EXPIRY_SAFETY_MARGIN_MS;
+            return token.access_token;
+        },
+    });
 
     constructor(
         private readonly clientId: string,
@@ -34,41 +59,9 @@ export class ServiceAuthProvider implements IAuthenticationProvider {
 
     async getAccessToken(scopes: string[] = DEFAULT_SCOPES): Promise<string> {
         const cacheKey = [...scopes].sort().join("+");
-        const cached = this.cache.get(cacheKey);
-        if (cached) {
-            const entry = await cached.catch(() => undefined);
-            if (entry && entry.expiresAt > Date.now() + EXPIRY_SAFETY_MARGIN_MS) {
-                return entry.accessToken;
-            }
-        }
-
-        const pending = this.fetchToken(scopes);
-        this.cache.set(cacheKey, pending);
-        // Don't cache a failure.
-        pending.catch(() => {
-            if (this.cache.get(cacheKey) === pending) {
-                this.cache.delete(cacheKey);
-            }
-        });
-        return (await pending).accessToken;
-    }
-
-    private async fetchToken(scopes: string[]): Promise<{ accessToken: string; expiresAt: number }> {
-        const assertion = await this.createAssertion(scopes);
-        const response = await fetch(TOKEN_ENDPOINT, {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-                grant_type: JWT_BEARER_GRANT_TYPE,
-                assertion,
-                scope: scopes.join(" "),
-            }),
-        });
-        if (!response.ok) {
-            throw new Error(`SSA token exchange failed with HTTP ${response.status}: ${await response.text()}`);
-        }
-        const token = (await response.json()) as TokenResponse;
-        return { accessToken: token.access_token, expiresAt: Date.now() + token.expires_in * 1000 };
+        // fetchMethod above always resolves to a string; it only returns undefined on
+        // an aborted fetch, which never happens here (no AbortSignal is ever passed).
+        return (await this.cache.fetch(cacheKey, { context: scopes })) as string;
     }
 
     private async createAssertion(scopes: string[]): Promise<string> {

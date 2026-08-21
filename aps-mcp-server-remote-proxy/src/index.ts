@@ -31,7 +31,7 @@ async function main(): Promise<void> {
     // Advertise simple-oauth-proxy as the authorization server for this MCP server.
     app.use(
         mcpAuthMetadataRouter({
-            oauthMetadata: await fetchOAuthMetadata(new URL("/.well-known/oauth-authorization-server", config.authProxyIssuerUrl)),
+            oauthMetadata: await fetchOAuthMetadata(config.authProxyIssuerUrl, "oauth2"),
             resourceServerUrl,
             resourceName: MCP_SERVER_NAME,
         }),

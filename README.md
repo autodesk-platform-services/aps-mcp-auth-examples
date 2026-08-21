@@ -72,6 +72,6 @@ Two more that apply to the shared tools rather than to any one example:
   hubs it will hit APS rate limits, so cap the concurrency.
 
 All in-memory caches (per-user auth providers, pending sign-ins, token exchanges)
-are `TtlMap`s rather than plain `Map`s, so a long-running process doesn't grow
-without bound. They're still per-instance: scaling out means moving them to a
-shared store.
+are [`lru-cache`](https://www.npmjs.com/package/lru-cache) instances rather than
+plain `Map`s, so a long-running process doesn't grow without bound. They're still
+per-instance: scaling out means moving them to a shared store.

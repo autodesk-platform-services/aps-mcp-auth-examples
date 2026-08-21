@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { LRUCache } from "lru-cache";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import {
@@ -8,7 +9,6 @@ import {
     isDelegatedMode,
     ThreeLeggedAuthProvider,
     NotSignedInError,
-    TtlMap,
     type ApsAuthConfig,
 } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
@@ -54,13 +54,21 @@ export function createTokenVerifier(issuer: string, audience: string): OAuthToke
 export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
     // 2LO/SSA share one app-wide identity; 3LO/PKCE get a provider per caller.
     const sharedApsProvider = isDelegatedMode(apsConfig.mode) ? undefined : createApsAuthProvider(apsConfig);
-    const userApsProviders = new TtlMap<IAuthenticationProvider>({ ttlMs: IDLE_SESSION_TTL_MS, sliding: true });
+    // Idle timeout (updateAgeOnGet) so an active user is never cut off; `max` is just a
+    // safety net against unbounded growth, not an expected ceiling on concurrent users.
+    const userApsProviders = new LRUCache<string, IAuthenticationProvider>({
+        max: 10_000,
+        ttl: IDLE_SESSION_TTL_MS,
+        ttlAutopurge: true,
+        updateAgeOnGet: true,
+        memoMethod: () => createApsAuthProvider(apsConfig),
+    });
 
     // Correlates an APS OAuth `state` back to the Layer-1 user who initiated sign-in.
-    const pendingApsLogins = new TtlMap<string>({ ttlMs: PENDING_LOGIN_TTL_MS });
+    const pendingApsLogins = new LRUCache<string, string>({ max: 10_000, ttl: PENDING_LOGIN_TTL_MS, ttlAutopurge: true });
 
     function providerFor(sub: string): IAuthenticationProvider {
-        return sharedApsProvider ?? userApsProviders.getOrCreate(sub, () => createApsAuthProvider(apsConfig));
+        return sharedApsProvider ?? userApsProviders.memo(sub);
     }
 
     async function withAps<T>(sub: string, handler: (authProvider: IAuthenticationProvider) => Promise<T>) {
@@ -76,7 +84,7 @@ export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
                 }
                 const state = randomUUID();
                 pendingApsLogins.set(state, sub);
-                const authUrl = authProvider.generateAuthUrl(undefined, state);
+                const authUrl = await authProvider.generateAuthUrl(undefined, state);
                 return { content: [{ type: "text" as const, text: `Please sign in with your Autodesk account to continue:\n${authUrl}` }] };
             }
         }

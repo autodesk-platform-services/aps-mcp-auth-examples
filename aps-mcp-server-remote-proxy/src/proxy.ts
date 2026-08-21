@@ -1,3 +1,4 @@
+import { LRUCache } from "lru-cache";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import {
@@ -9,7 +10,6 @@ import {
     requireNumber,
     requireUrl,
     StaticAuthProvider,
-    TtlMap,
     type ApsAuthMode,
 } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
@@ -68,7 +68,7 @@ const EXCHANGE_CACHE_TTL_MS = 15 * 60_000;
  * endpoint (with a short local cache, so this doesn't happen on every request).
  */
 export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVerifier {
-    const exchangeCache = new TtlMap<ExchangeResult>({ ttlMs: EXCHANGE_CACHE_TTL_MS });
+    const exchangeCache = new LRUCache<string, ExchangeResult>({ max: 10_000, ttl: EXCHANGE_CACHE_TTL_MS, ttlAutopurge: true });
     const exchangeUrl = new URL("/internal/exchange", config.authProxyInternalUrl);
     const basicAuth = Buffer.from(`${config.exchangeClientId}:${config.exchangeClientSecret}`).toString("base64");
 

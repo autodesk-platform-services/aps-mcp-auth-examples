@@ -17,7 +17,7 @@ export class UserAuthProvider extends ThreeLeggedAuthProvider {
         super(clientId, redirectUri);
     }
 
-    protected authorizeParams() {
+    protected async authorizeParams() {
         return {};
     }
 

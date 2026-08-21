@@ -9,8 +9,7 @@
   },
   "dependencies": {
     "@aps-mcp-auth-examples/shared": "*",
-    "@modelcontextprotocol/server": "^2.0.0",
-    "zod": "^4.2.0"
+    "@modelcontextprotocol/server": "^2.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

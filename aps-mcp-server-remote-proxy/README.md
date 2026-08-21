@@ -80,9 +80,9 @@ result depends on its own `APS_AUTH_MODE`:
   `AppAuthProvider`/`ServiceAuthProvider` instead, since those credentials don't
   depend on which MCP user is calling.
 
-The exchange cache is a `TtlMap` (15 min), so entries for bearer tokens that are
-never presented again are reclaimed instead of accumulating. Each cached entry is
-still re-validated against its own expiry on every read.
+The exchange cache is an `lru-cache` (15 min TTL), so entries for bearer tokens
+that are never presented again are reclaimed instead of accumulating. Each cached
+entry is still re-validated against its own expiry on every read.
 
 ## Running it
 

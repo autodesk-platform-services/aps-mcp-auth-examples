@@ -64,8 +64,12 @@ export abstract class ThreeLeggedAuthProvider implements IAuthenticationProvider
         return this.token !== undefined;
     }
 
-    /** Extra `authorize()` parameters. Called once per `generateAuthUrl()`, so a subclass can also record per-login state. */
-    protected abstract authorizeParams(): { codeChallenge?: string; codeChallengeMethod?: string };
+    /**
+     * Extra `authorize()` parameters. Called once per `generateAuthUrl()`, so a subclass
+     * can also record per-login state. Async because `PkceAuthProvider` generates its
+     * challenge via the `pkce-challenge` package, which hashes with Web Crypto.
+     */
+    protected abstract authorizeParams(): Promise<{ codeChallenge?: string; codeChallengeMethod?: string }>;
 
     /** Credentials proving this client may redeem an authorization code. */
     protected abstract exchangeParams(): { clientSecret?: string; code_verifier?: string };
@@ -74,10 +78,10 @@ export abstract class ThreeLeggedAuthProvider implements IAuthenticationProvider
     protected abstract refreshParams(): { clientSecret?: string };
 
     /** Builds the URL the end user must visit to sign in and grant consent. */
-    generateAuthUrl(scopes: string[] = DEFAULT_SCOPES, state?: string): string {
+    async generateAuthUrl(scopes: string[] = DEFAULT_SCOPES, state?: string): Promise<string> {
         return this.client.authorize(this.clientId, ResponseType.Code, this.redirectUri, scopes as Scopes[], {
             state,
-            ...this.authorizeParams(),
+            ...(await this.authorizeParams()),
         });
     }
 

@@ -14,7 +14,7 @@
     "@modelcontextprotocol/server": "^2.0.0",
     "express": "^5.2.1",
     "jose": "^6.2.3",
-    "zod": "^4.2.0"
+    "lru-cache": "^11.5.2"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
