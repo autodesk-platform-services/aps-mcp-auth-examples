@@ -10,7 +10,7 @@ controlled entirely by `APS_AUTH_MODE`:
 
 - `2lo` — 2-legged OAuth (`AppAuthProvider`). One app-wide APS identity, ready
   immediately, no user interaction.
-- `3lo` — 3-legged OAuth (`UserAuthProvider`). On the first tool call, since
+- `3lo` — 3-legged OAuth (`ThreeLeggedAuthProvider`, with a client secret). On the first tool call, since
   there's no user signed in yet, the server opens a short-lived local HTTP
   server on `APS_CALLBACK_URL` to catch the redirect and returns a sign-in link
   as that tool's result instead of the actual result — shown right in the
@@ -18,9 +18,10 @@ controlled entirely by `APS_AUTH_MODE`:
   the user follows the link and the server exchanges the resulting code, a
   retry of the tool call succeeds; after that, the access token is refreshed
   automatically as needed.
-- `pkce` — 3-legged OAuth with PKCE (`PkceAuthProvider`), for when there's
-  no client secret to hold. Same lazy, first-tool-call sign-in as `3lo`, just
-  without a client secret in the exchange.
+- `pkce` — 3-legged OAuth with PKCE, for when there's no client secret to hold.
+  The same `ThreeLeggedAuthProvider` constructed *without* a secret: same lazy,
+  first-tool-call sign-in as `3lo`, but the exchange proves itself with a
+  per-login `code_verifier` instead.
 - `ssa` — Secure Service Account (`ServiceAuthProvider`). A non-human APS
   identity authenticated via a signed JWT assertion; also ready immediately, no
   user interaction, no refresh token to manage.

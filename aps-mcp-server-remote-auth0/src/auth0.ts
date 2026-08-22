@@ -3,13 +3,14 @@ import { Router } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { LRUCache } from "lru-cache";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
-import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
+import { OAuthError, OAuthErrorCode, type CallToolResult } from "@modelcontextprotocol/server";
 import {
     createApsAuthProvider,
     isDelegatedMode,
     ThreeLeggedAuthProvider,
     NotSignedInError,
     type ApsAuthConfig,
+    type WithApsAuth,
 } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
@@ -56,6 +57,7 @@ export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
     const sharedApsProvider = isDelegatedMode(apsConfig.mode) ? undefined : createApsAuthProvider(apsConfig);
     // Idle timeout (updateAgeOnGet) so an active user is never cut off; `max` is just a
     // safety net against unbounded growth, not an expected ceiling on concurrent users.
+    // Per-instance: scaling out means moving this to a shared store.
     const userApsProviders = new LRUCache<string, IAuthenticationProvider>({
         max: 10_000,
         ttl: IDLE_SESSION_TTL_MS,
@@ -71,27 +73,30 @@ export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
         return sharedApsProvider ?? userApsProviders.memo(sub);
     }
 
-    async function withAps<T>(sub: string, handler: (authProvider: IAuthenticationProvider) => Promise<T>) {
-        const authProvider = providerFor(sub);
-        // 3LO and PKCE are identical here; they differ only in how the provider proves itself.
-        if (authProvider instanceof ThreeLeggedAuthProvider) {
-            try {
-                await authProvider.getAccessToken();
-            } catch (error) {
-                // Only a dead session warrants another sign-in; transient failures surface as errors.
-                if (!(error instanceof NotSignedInError)) {
-                    throw error;
+    /** The APS-identity resolution for one Layer-1 user, in the shape `registerApsTools` wants. */
+    const withApsFor =
+        (sub: string): WithApsAuth =>
+        async (handler): Promise<CallToolResult> => {
+            const authProvider = providerFor(sub);
+            // 3LO and PKCE are identical here; they differ only in how the provider proves itself.
+            if (authProvider instanceof ThreeLeggedAuthProvider) {
+                try {
+                    await authProvider.getAccessToken();
+                } catch (error) {
+                    // Only a missing/dead APS session warrants a sign-in prompt.
+                    if (!(error instanceof NotSignedInError)) {
+                        throw error;
+                    }
+                    const state = randomUUID();
+                    pendingApsLogins.set(state, sub);
+                    const authUrl = await authProvider.generateAuthUrl(undefined, state);
+                    return { content: [{ type: "text", text: `Please sign in with your Autodesk account to continue:\n${authUrl}` }] };
                 }
-                const state = randomUUID();
-                pendingApsLogins.set(state, sub);
-                const authUrl = await authProvider.generateAuthUrl(undefined, state);
-                return { content: [{ type: "text" as const, text: `Please sign in with your Autodesk account to continue:\n${authUrl}` }] };
             }
-        }
-        return handler(authProvider);
-    }
+            return handler(authProvider);
+        };
 
-    // Out-of-band callback for the APS OAuth flow started by withAps() above.
+    // Out-of-band callback for the APS OAuth flow started by withApsFor() above.
     const callbackRouter = Router();
     callbackRouter.get("/auth/callback", async (req, res) => {
         try {
@@ -115,5 +120,5 @@ export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
         }
     });
 
-    return { withAps, callbackRouter };
+    return { withApsFor, callbackRouter };
 }

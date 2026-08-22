@@ -1,4 +1,3 @@
-import { LRUCache } from "lru-cache";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
 import {
@@ -47,92 +46,61 @@ export function readProxyConfig(env: NodeJS.ProcessEnv = process.env): ProxyConf
     };
 }
 
-// Result of a successful /internal/exchange call, as cached per MCP token below.
-interface ExchangeResult {
-    clientId: string;
-    scope: string;
-    apsAccessToken: string;
-    apsExpiresAt: number;
-    mcpExpiresAt: number;
+/** The subset of the proxy's `/internal/exchange` response this server cares about. */
+interface ExchangeResponse {
+    active: boolean;
+    client_id?: string;
+    scope?: string;
+    /** When the *MCP* token expires, in seconds since the epoch. */
+    expires_at?: number;
+    /** The upstream APS token the proxy obtained for this user; absent in 2LO/SSA. */
+    upstream_access_token?: string;
 }
-
-// Re-exchange this long before the upstream APS token actually expires, to avoid using a stale one.
-const EXCHANGE_GRACE_MS = 60_000;
-
-/** Retention bound only - validity is still re-checked per read against the token's own expiry. */
-const EXCHANGE_CACHE_TTL_MS = 15 * 60_000;
 
 /**
  * Builds a verifier that confirms a bearer token was actually issued by
- * simple-oauth-proxy, by exchanging it via the proxy's `/internal/exchange`
- * endpoint (with a short local cache, so this doesn't happen on every request).
+ * simple-oauth-proxy, by handing it to the proxy's `/internal/exchange` endpoint and
+ * getting back the upstream APS token the proxy holds for that user.
+ *
+ * This runs on every request. A production server would cache the result per MCP token
+ * until the APS token nears expiry, rather than adding a round trip to each tool call.
  */
 export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVerifier {
-    const exchangeCache = new LRUCache<string, ExchangeResult>({ max: 10_000, ttl: EXCHANGE_CACHE_TTL_MS, ttlAutopurge: true });
     const exchangeUrl = new URL("/internal/exchange", config.authProxyInternalUrl);
     const basicAuth = Buffer.from(`${config.exchangeClientId}:${config.exchangeClientSecret}`).toString("base64");
 
-    async function exchangeToken(mcpToken: string): Promise<ExchangeResult> {
-        // Reuse a cached exchange only if both the MCP token and the upstream APS token are still comfortably valid.
-        const cached = exchangeCache.get(mcpToken);
-        if (cached && cached.apsExpiresAt - Date.now() > EXCHANGE_GRACE_MS && cached.mcpExpiresAt > Date.now()) {
-            return cached;
-        }
-
-        const response = await fetch(exchangeUrl, {
-            method: "POST",
-            headers: { authorization: `Basic ${basicAuth}`, "content-type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ token: mcpToken }).toString(),
-        });
-        if (!response.ok) {
-            // Must throw an OAuthError (not a plain Error) - that's what tells
-            // requireBearerAuth to answer 401 rather than a generic 500.
-            throw new OAuthError(OAuthErrorCode.InvalidToken, `Token exchange failed with HTTP ${response.status}`);
-        }
-        const data = (await response.json()) as {
-            active: boolean;
-            client_id?: string;
-            scope?: string;
-            expires_at?: number;
-            upstream_access_token?: string;
-            upstream_expires_in?: number;
-        };
-        if (!data.active || data.expires_at === undefined) {
-            throw new OAuthError(OAuthErrorCode.InvalidToken, "Token is not active");
-        }
-
-        const result: ExchangeResult = {
-            clientId: data.client_id ?? "",
-            scope: data.scope ?? "",
-            apsAccessToken: data.upstream_access_token ?? "",
-            apsExpiresAt: Date.now() + (data.upstream_expires_in ?? 0) * 1000,
-            mcpExpiresAt: data.expires_at * 1000,
-        };
-        exchangeCache.set(mcpToken, result);
-        return result;
-    }
-
     return {
         async verifyAccessToken(token) {
-            // Always exchange: it's the only proof the proxy issued this token, even in
-            // 2LO/SSA where the returned APS token goes unused.
-            const exchanged = await exchangeToken(token);
+            const response = await fetch(exchangeUrl, {
+                method: "POST",
+                headers: { authorization: `Basic ${basicAuth}`, "content-type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({ token }).toString(),
+            });
+            if (!response.ok) {
+                // Must throw an OAuthError (not a plain Error) - that's what tells
+                // requireBearerAuth to answer 401 rather than a generic 500.
+                throw new OAuthError(OAuthErrorCode.InvalidToken, `Token exchange failed with HTTP ${response.status}`);
+            }
+            const exchanged = (await response.json()) as ExchangeResponse;
+            if (!exchanged.active || exchanged.expires_at === undefined) {
+                throw new OAuthError(OAuthErrorCode.InvalidToken, "Token is not active");
+            }
 
-            // 3LO and PKCE look identical here: the user-facing flow happened inside the proxy.
-            if (config.sharedApsProvider === undefined && !exchanged.apsAccessToken) {
+            // 3LO and PKCE look identical here: the user-facing flow happened inside the proxy,
+            // so this server never runs a sign-in - it just wraps the token it was handed.
+            if (config.sharedApsProvider === undefined && !exchanged.upstream_access_token) {
                 throw new OAuthError(
                     OAuthErrorCode.InvalidToken,
                     `APS_AUTH_MODE=${config.apsAuthMode} expects a per-user APS token, but the exchange returned none.`,
                 );
             }
-            const authProvider = config.sharedApsProvider ?? new StaticAuthProvider(exchanged.apsAccessToken);
 
             return {
                 token,
-                clientId: exchanged.clientId,
-                scopes: exchanged.scope.split(" ").filter(Boolean),
-                expiresAt: Math.floor(exchanged.mcpExpiresAt / 1000),
-                extra: { authProvider },
+                clientId: exchanged.client_id ?? "",
+                scopes: exchanged.scope?.split(" ").filter(Boolean) ?? [],
+                expiresAt: exchanged.expires_at,
+                extra: { authProvider: config.sharedApsProvider ?? new StaticAuthProvider(exchanged.upstream_access_token!) },
             };
         },
     };

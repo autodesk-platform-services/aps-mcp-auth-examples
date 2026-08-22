@@ -4,14 +4,12 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import {
     fetchOAuthMetadata,
-    listContentsTool,
-    listProjectsTool,
     readApsAuthConfigFromEnv,
+    registerApsTools,
     requireEnv,
     requireNumber,
     requireUrl,
 } from "@aps-mcp-auth-examples/shared";
-import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { createApsSignInRelay, createTokenVerifier } from "./auth0.js";
 
 const MCP_SERVER_NAME = "APS MCP Server (Auth0)";
@@ -29,16 +27,7 @@ async function main(): Promise<void> {
     const AUTH0_AUDIENCE = MCP_SERVER_URL.toString();
 
     const tokenVerifier = createTokenVerifier(AUTH0_ISSUER, AUTH0_AUDIENCE);
-    const { withAps, callbackRouter } = createApsSignInRelay(readApsAuthConfigFromEnv());
-
-    /** One MCP server instance per Layer-1 (Auth0) user `sub`, so its tool calls resolve to that user's APS identity. */
-    function createMcpServer(sub: string) {
-        const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
-        const withAuth = <T>(handler: (authProvider: IAuthenticationProvider) => Promise<T>) => withAps(sub, handler);
-        server.registerTool(listProjectsTool.name, listProjectsTool.config, () => withAuth(listProjectsTool.handler));
-        server.registerTool(listContentsTool.name, listContentsTool.config, (input) => withAuth((authProvider) => listContentsTool.handler(authProvider, input)));
-        return server;
-    }
+    const { withApsFor, callbackRouter } = createApsSignInRelay(readApsAuthConfigFromEnv());
 
     const app = express();
 
@@ -65,14 +54,17 @@ async function main(): Promise<void> {
     });
 
     // createMcpHandler builds a fresh server PER REQUEST (no session), keyed only on
-    // the Layer-1-validated caller (ctx.authInfo, set by tokenVerifier above).
+    // the Layer-1-validated caller (ctx.authInfo, set by tokenVerifier above), so each
+    // caller's tool calls resolve to that Auth0 user's own APS identity.
     const mcpHandler = createMcpHandler((ctx) => {
         const sub = ctx.authInfo?.extra?.sub;
         // Unreachable: createTokenVerifier already rejects such tokens.
         if (typeof sub !== "string" || sub.length === 0) {
             throw new Error("Authenticated request carries no subject; refusing to serve a shared APS identity.");
         }
-        return createMcpServer(sub);
+        const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
+        registerApsTools(server, withApsFor(sub));
+        return server;
     });
     app.all("/mcp", authMiddleware, toNodeHandler(mcpHandler));
 

@@ -2,19 +2,11 @@ import express from "express";
 import { getOAuthProtectedResourceMetadataUrl, hostHeaderValidation, mcpAuthMetadataRouter, requireBearerAuth } from "@modelcontextprotocol/express";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { fetchOAuthMetadata, listContentsTool, listProjectsTool } from "@aps-mcp-auth-examples/shared";
+import { fetchOAuthMetadata, registerApsTools } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { createTokenExchangeVerifier, readProxyConfig } from "./proxy.js";
 
 const MCP_SERVER_NAME = "aps-mcp-server-remote-proxy";
-
-/** APS auth provider is resolved per-request by tokenVerifier - shared for 2LO/SSA, per-caller for 3LO/PKCE. */
-function createMcpServer(authProvider: IAuthenticationProvider): McpServer {
-    const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
-    server.registerTool(listProjectsTool.name, listProjectsTool.config, () => listProjectsTool.handler(authProvider));
-    server.registerTool(listContentsTool.name, listContentsTool.config, (input) => listContentsTool.handler(authProvider, input));
-    return server;
-}
 
 async function main(): Promise<void> {
     const config = readProxyConfig();
@@ -42,8 +34,15 @@ async function main(): Promise<void> {
         verifier: tokenVerifier,
         resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
     });
-    // createMcpHandler builds a fresh server PER REQUEST, keyed on the authProvider tokenVerifier resolved above.
-    const mcpHandler = createMcpHandler((ctx) => createMcpServer(ctx.authInfo?.extra?.authProvider as IAuthenticationProvider));
+    // createMcpHandler builds a fresh server PER REQUEST. Unlike the other examples there is
+    // no sign-in to drive here: tokenVerifier already resolved the APS provider (shared for
+    // 2LO/SSA, the exchanged per-user token for 3LO/PKCE), so tools can just use it.
+    const mcpHandler = createMcpHandler((ctx) => {
+        const authProvider = ctx.authInfo?.extra?.authProvider as IAuthenticationProvider;
+        const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
+        registerApsTools(server, (handler) => handler(authProvider));
+        return server;
+    });
     app.all("/mcp", authMiddleware, toNodeHandler(mcpHandler));
 
     app.listen(config.port, () => {

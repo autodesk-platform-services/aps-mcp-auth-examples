@@ -1,18 +1,14 @@
 import { AuthenticationClient, ResponseType, Scopes, type ThreeLeggedToken } from "@aps_sdk/authentication";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
-
-export const DEFAULT_SCOPES: Scopes[] = [Scopes.DataRead];
-
-// Refresh a bit before actual expiry to avoid handing out a token that expires mid-request.
-export const EXPIRY_SAFETY_MARGIN_MS = 60_000;
+import pkceChallenge from "pkce-challenge";
+import { DEFAULT_SCOPES, EXPIRY_SAFETY_MARGIN_MS } from "./constants.js";
 
 /**
  * Thrown when a provider has no usable APS session - either nobody has signed in yet,
- * or the refresh token was rejected outright and a new sign-in is required.
+ * or a refresh failed and a new sign-in is required.
  *
  * Callers should treat *only* this error as "send the user through sign-in again".
- * Anything else out of `getAccessToken()` is a genuine failure (network blip, APS
- * outage) and should surface as an error rather than a misleading sign-in prompt.
+ * Anything else out of `getAccessToken()` is a genuine failure and should surface as one.
  */
 export class NotSignedInError extends Error {
     constructor(message = "Not signed in to APS yet; complete the sign-in flow first.", options?: ErrorOptions) {
@@ -24,104 +20,96 @@ export class NotSignedInError extends Error {
 interface StoredToken {
     accessToken: string;
     refreshToken: string;
-    obtainedAt: number;
-    expiresInSeconds: number;
+    expiresAt: number;
 }
 
 /**
- * Best-effort test for "this grant is dead" (refresh token expired or revoked) rather
- * than "the refresh request failed". APS answers the former with HTTP 400 plus an
- * `invalid_grant` code; anything else is treated as transient, so a temporary outage
- * never silently discards a good session.
- */
-function isInvalidGrant(error: unknown): boolean {
-    const response = (error as { axiosError?: { response?: { status?: number; data?: { error?: string } } } })?.axiosError?.response;
-    return response?.status === 400 && response?.data?.error === "invalid_grant";
-}
-
-/**
- * Shared machinery for the two 3-legged (per-user) flows: building the authorization
- * URL, exchanging the callback code, storing the resulting token pair, and refreshing
- * it just before expiry. Subclasses supply only the credentials that distinguish the
- * flow - a client secret for a confidential client, a PKCE verifier for a public one.
+ * Both 3-legged (per-user) flows: the APS identity belongs to one signed-in Autodesk
+ * user rather than to the application. The two flows differ in one thing only - how the
+ * client proves it is allowed to redeem an authorization code and a refresh token:
  *
- * Both start out unauthenticated: callers must drive the user through
- * `generateAuthUrl()` -> browser consent -> `exchangeCode()` once before
+ * - **3LO**, a *confidential* client (anything server-side) presents a `clientSecret`.
+ * - **PKCE**, a *public* client that cannot safely hold a secret (SPA, desktop/mobile
+ *   app, CLI) instead presents a `code_verifier` generated fresh for each login. The
+ *   matching `code_challenge` goes out with the authorization request, so the token
+ *   exchange can prove both belong to the same login attempt (RFC 7636).
+ *
+ * Pass a `clientSecret` for 3LO; omit it for PKCE.
+ *
+ * Either way the provider starts out unauthenticated: callers must drive the user
+ * through `generateAuthUrl()` -> browser consent -> `exchangeCode()` once before
  * `getAccessToken()` will succeed. After that, refresh happens automatically.
+ *
+ * See https://aps.autodesk.com/en/docs/oauth/v2/tutorials/get-3-legged-token-pkce/get-3-legged-token-pkce/
  */
-export abstract class ThreeLeggedAuthProvider implements IAuthenticationProvider {
-    protected readonly client = new AuthenticationClient();
+export class ThreeLeggedAuthProvider implements IAuthenticationProvider {
+    private readonly client = new AuthenticationClient();
     private token: StoredToken | undefined;
     private refreshInFlight: Promise<void> | undefined;
+    private codeVerifier: string | undefined;
 
-    protected constructor(
-        protected readonly clientId: string,
+    constructor(
+        private readonly clientId: string,
         /** Public so callers (e.g. a loopback callback listener) can't disagree with the provider about it. */
         readonly redirectUri: string,
+        /** Present for a confidential client (3LO), absent for a public one (PKCE). */
+        private readonly clientSecret?: string,
     ) {}
-
-    get isSignedIn(): boolean {
-        return this.token !== undefined;
-    }
-
-    /**
-     * Extra `authorize()` parameters. Called once per `generateAuthUrl()`, so a subclass
-     * can also record per-login state. Async because `PkceAuthProvider` generates its
-     * challenge via the `pkce-challenge` package, which hashes with Web Crypto.
-     */
-    protected abstract authorizeParams(): Promise<{ codeChallenge?: string; codeChallengeMethod?: string }>;
-
-    /** Credentials proving this client may redeem an authorization code. */
-    protected abstract exchangeParams(): { clientSecret?: string; code_verifier?: string };
-
-    /** Credentials proving this client may redeem a refresh token. */
-    protected abstract refreshParams(): { clientSecret?: string };
 
     /** Builds the URL the end user must visit to sign in and grant consent. */
     async generateAuthUrl(scopes: string[] = DEFAULT_SCOPES, state?: string): Promise<string> {
+        // Generated by the `pkce-challenge` package rather than by hand: this is
+        // security-sensitive crypto better sourced from code many OAuth clients exercise.
+        const pkce = this.clientSecret ? undefined : await pkceChallenge();
+        this.codeVerifier = pkce?.code_verifier;
         return this.client.authorize(this.clientId, ResponseType.Code, this.redirectUri, scopes as Scopes[], {
             state,
-            ...(await this.authorizeParams()),
+            ...(pkce && { codeChallenge: pkce.code_challenge, codeChallengeMethod: "S256" }),
         });
     }
 
     /** Exchanges the authorization code received on the redirect callback for tokens. */
     async exchangeCode(code: string): Promise<void> {
-        this.storeToken(await this.client.getThreeLeggedToken(this.clientId, code, this.redirectUri, this.exchangeParams()));
-    }
-
-    /** Explicitly refreshes the current token; `getAccessToken()` already does this automatically when needed. */
-    async refreshToken(): Promise<void> {
-        if (!this.token) {
-            throw new NotSignedInError();
+        if (!this.clientSecret && !this.codeVerifier) {
+            throw new Error("No PKCE login in progress; call generateAuthUrl() first.");
         }
-        // APS rotates refresh tokens, so two concurrent refreshes would race to invalidate
-        // each other's. Share one in-flight attempt instead.
-        this.refreshInFlight ??= this.doRefresh(this.token.refreshToken).finally(() => (this.refreshInFlight = undefined));
-        return this.refreshInFlight;
+        const credentials = this.clientSecret ? { clientSecret: this.clientSecret } : { code_verifier: this.codeVerifier };
+        // The verifier is single-use; a later exchange needs a fresh generateAuthUrl().
+        this.codeVerifier = undefined;
+        this.storeToken(await this.client.getThreeLeggedToken(this.clientId, code, this.redirectUri, credentials));
     }
 
     async getAccessToken(): Promise<string> {
         if (!this.token) {
             throw new NotSignedInError();
         }
-        const expiresAt = this.token.obtainedAt + this.token.expiresInSeconds * 1000;
-        if (expiresAt <= Date.now() + EXPIRY_SAFETY_MARGIN_MS) {
-            await this.refreshToken();
+        if (this.token.expiresAt <= Date.now()) {
+            await this.refresh();
         }
-        // refreshToken() either replaced the token or threw, so this is set.
+        // refresh() either replaced the token or threw, so this is set.
         return this.token!.accessToken;
     }
 
-    private async doRefresh(refreshToken: string): Promise<void> {
+    private async refresh(): Promise<void> {
+        // APS rotates refresh tokens, so two concurrent refreshes would race to invalidate
+        // each other's. Share one in-flight attempt instead.
+        this.refreshInFlight ??= this.doRefresh().finally(() => (this.refreshInFlight = undefined));
+        return this.refreshInFlight;
+    }
+
+    private async doRefresh(): Promise<void> {
+        const { refreshToken } = this.token!;
         try {
-            this.storeToken(await this.client.refreshToken(refreshToken, this.clientId, this.refreshParams()));
+            this.storeToken(
+                await this.client.refreshToken(refreshToken, this.clientId, this.clientSecret ? { clientSecret: this.clientSecret } : {}),
+            );
         } catch (error) {
-            if (!isInvalidGrant(error)) {
-                throw error;
-            }
+            // Any failure drops the session and asks the user to sign in again. A production
+            // server would tell a dead grant (HTTP 400 `invalid_grant` - refresh token expired
+            // or revoked) apart from a transient one, so an APS outage doesn't discard a good
+            // session and prompt a sign-in that wouldn't have helped.
             this.token = undefined;
-            throw new NotSignedInError("The APS refresh token is no longer valid; sign in again.", { cause: error });
+            throw new NotSignedInError("Could not refresh the APS token; sign in again.", { cause: error });
         }
     }
 
@@ -129,8 +117,7 @@ export abstract class ThreeLeggedAuthProvider implements IAuthenticationProvider
         this.token = {
             accessToken: token.access_token,
             refreshToken: token.refresh_token,
-            obtainedAt: Date.now(),
-            expiresInSeconds: token.expires_in,
+            expiresAt: Date.now() + token.expires_in * 1000 - EXPIRY_SAFETY_MARGIN_MS,
         };
     }
 }

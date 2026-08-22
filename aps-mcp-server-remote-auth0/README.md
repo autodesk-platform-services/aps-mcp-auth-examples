@@ -13,7 +13,7 @@ Two independent OAuth relationships meet here, and they never mix:
   the IdP remains the authorization server.
 - **Layer 2** (this server ↔ APS): controlled by `APS_AUTH_MODE`. For `2lo`/`ssa`
   there's a single app-/service-wide APS identity shared by every caller. For
-  `3lo`/`pkce`, each IdP user gets their own `UserAuthProvider`/`PkceAuthProvider`,
+  `3lo`/`pkce`, each IdP user gets their own `ThreeLeggedAuthProvider`,
   cached in memory keyed by the IdP subject (`sub` claim) — the first time a given
   user calls a tool without one, they get back a plain-text sign-in link instead of
   data; once they complete APS's own 3-legged consent out-of-band

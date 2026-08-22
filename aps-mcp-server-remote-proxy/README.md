@@ -69,7 +69,7 @@ own AS→APS bridge — that's its whole purpose, and it doesn't have an
 result depends on its own `APS_AUTH_MODE`:
 
 - **`3lo` / `pkce`** — uses the real, per-user APS access token the proxy obtained
-  via `/internal/exchange`, cached briefly in memory keyed by the MCP bearer token.
+  via `/internal/exchange`.
   These two are indistinguishable from here: the user-facing flow happens entirely
   inside the proxy, and this server only ever sees the resulting token. If an
   exchange comes back without one, the request is rejected with a 401 rather than
@@ -80,9 +80,10 @@ result depends on its own `APS_AUTH_MODE`:
   `AppAuthProvider`/`ServiceAuthProvider` instead, since those credentials don't
   depend on which MCP user is calling.
 
-The exchange cache is an `lru-cache` (15 min TTL), so entries for bearer tokens
-that are never presented again are reclaimed instead of accumulating. Each cached
-entry is still re-validated against its own expiry on every read.
+`/internal/exchange` is called on **every** `/mcp` request, with no caching — one
+extra round trip per tool call, kept that way so the flow reads straight through.
+A production server would cache the result keyed by the MCP bearer token until the
+upstream APS token nears expiry.
 
 ## Running it
 

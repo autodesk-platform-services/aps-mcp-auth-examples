@@ -5,11 +5,11 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import {
     createApsAuthProvider,
-    listContentsTool,
-    listProjectsTool,
     NotSignedInError,
     readApsAuthConfigFromEnv,
+    registerApsTools,
     ThreeLeggedAuthProvider,
+    type WithApsAuth,
 } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { beginInteractiveSignIn, type PendingSignIn } from "./login.js";
@@ -30,14 +30,14 @@ function main(): void {
      *
      * Note: eventually this could be replaced with "URL elicitation".
      */
-    async function withAuth(handler: (authProvider: IAuthenticationProvider) => Promise<CallToolResult>): Promise<CallToolResult> {
+    const withAuth: WithApsAuth = async (handler: (authProvider: IAuthenticationProvider) => Promise<CallToolResult>) => {
         // 2LO/SSA providers are usable immediately; only the per-user flows need a sign-in.
         if (authProvider instanceof ThreeLeggedAuthProvider) {
             try {
                 await authProvider.getAccessToken();
             } catch (error) {
-                // Only a dead session warrants another sign-in; a transient failure must
-                // surface as an error rather than a prompt that wouldn't fix anything.
+                // Only a missing/dead APS session warrants a sign-in prompt; anything
+                // else is a real failure and should surface as one.
                 if (!(error instanceof NotSignedInError)) {
                     throw error;
                 }
@@ -54,13 +54,12 @@ function main(): void {
             }
         }
         return handler(authProvider);
-    }
+    };
 
     // Single local process talking stdio to one MCP client. No per-request auth needed.
     serveStdio(() => {
         const server = new McpServer({ name: "aps-mcp-server-local", version: "0.1.0" }, { capabilities: { tools: {} } });
-        server.registerTool(listProjectsTool.name, listProjectsTool.config, () => withAuth(listProjectsTool.handler));
-        server.registerTool(listContentsTool.name, listContentsTool.config, (input) => withAuth((authProvider) => listContentsTool.handler(authProvider, input)));
+        registerApsTools(server, withAuth);
         return server;
     });
 }

@@ -33,7 +33,7 @@ contents).
 | [`aps-mcp-server-remote-auth0`](aps-mcp-server-remote-auth0) | External IdP (Auth0) | This server only *verifies* tokens; Auth0 (or any OIDC/JWKS provider) remains the authorization server. Per-IdP-user APS providers cached in memory. |
 | [`aps-mcp-server-remote-proxy`](aps-mcp-server-remote-proxy) | Separate OAuth proxy service | Relies on an OAuth proxy in front of APS authentication (`simple-oauth-proxy`) to generate "MCP tokens", and uses `/internal/exchange` endpoint to exchange these for "APS tokens". |
 | [`simple-oauth-proxy`](simple-oauth-proxy) | *(is the proxy)* | The standalone, provider-agnostic OAuth proxy service consumed by `aps-mcp-server-remote-proxy`, built with Python + FastMCP. |
-| [`shared`](shared) | *(library)* | The five APS auth provider classes, the two MCP tools, and small helpers reused by every example above. |
+| [`shared`](shared) | *(library)* | The four APS auth provider classes, the two MCP tools, and small helpers reused by every example above. |
 
 ## Setup common to every example
 
@@ -71,7 +71,17 @@ Two more that apply to the shared tools rather than to any one example:
   concurrently. Fine for the handful of hubs a typical account has; with many
   hubs it will hit APS rate limits, so cap the concurrency.
 
-All in-memory caches (per-user auth providers, pending sign-ins, token exchanges)
-are [`lru-cache`](https://www.npmjs.com/package/lru-cache) instances rather than
-plain `Map`s, so a long-running process doesn't grow without bound. They're still
-per-instance: scaling out means moving them to a shared store.
+And three that apply to the auth providers in `shared/`:
+
+- **Token caching is deliberately naive.** Each provider holds one access token and
+  re-requests it shortly before expiry. A real provider would key the cache by scope
+  and share one in-flight request between concurrent callers.
+- **Any refresh failure ends the session.** `ThreeLeggedAuthProvider` treats every
+  failed refresh as "sign in again". In production you'd distinguish a dead grant
+  (HTTP 400 `invalid_grant` — refresh token expired or revoked) from a transient one,
+  so an APS outage doesn't discard a perfectly good session.
+- **State is in-memory and per-instance.** `aps-mcp-server-remote-auth0` keeps its
+  per-user auth providers and pending sign-ins in
+  [`lru-cache`](https://www.npmjs.com/package/lru-cache) instances rather than plain
+  `Map`s, so a long-running process doesn't grow without bound — but scaling out still
+  means moving them to a shared store.

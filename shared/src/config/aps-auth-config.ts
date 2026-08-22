@@ -1,20 +1,18 @@
 import { requireEnv, requireUrl } from "./env.js";
 
-export const APS_AUTH_MODES = ["2lo", "3lo", "pkce", "ssa"] as const;
+const APS_AUTH_MODES = ["2lo", "3lo", "pkce", "ssa"] as const;
 export type ApsAuthMode = (typeof APS_AUTH_MODES)[number];
 
-export interface ApsAuthConfig {
-    mode: ApsAuthMode;
-    clientId: string;
-    // 2LO, 3LO
-    clientSecret?: string;
-    // 3LO, PKCE
-    callbackUrl?: string;
-    // SSA only
-    serviceAccountId?: string;
-    keyId?: string;
-    privateKey?: string;
-}
+/**
+ * The credentials each auth mode needs, as a discriminated union - so the type itself
+ * documents which variables matter for which mode, and nothing downstream has to assert
+ * that a field it needs is really there.
+ */
+export type ApsAuthConfig =
+    | { mode: "2lo"; clientId: string; clientSecret: string }
+    | { mode: "3lo"; clientId: string; clientSecret: string; callbackUrl: string }
+    | { mode: "pkce"; clientId: string; callbackUrl: string }
+    | { mode: "ssa"; clientId: string; serviceAccountId: string; keyId: string; privateKey: string };
 
 /**
  * `true` for the modes where the APS identity belongs to an individual signed-in

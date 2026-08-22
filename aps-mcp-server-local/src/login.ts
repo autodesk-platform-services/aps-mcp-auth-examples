@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { startCallbackServer, type ThreeLeggedAuthProvider } from "@aps-mcp-auth-examples/shared";
+import { startCallbackListener, type ThreeLeggedAuthProvider } from "@aps-mcp-auth-examples/shared";
 
 /** How long the callback listener waits for the user before giving up and releasing the port. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -8,7 +8,7 @@ const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 export interface PendingSignIn {
     /** URL the user must open in a browser to sign in and grant consent. */
     authUrl: string;
-    /** Resolves once the user has completed sign-in and the provider is ready to use; rejects if sign-in fails or times out. */
+    /** Resolves once sign-in completed and the provider is ready; rejects if it failed or timed out. */
     ready: Promise<void>;
 }
 
@@ -18,15 +18,12 @@ export interface PendingSignIn {
  */
 function loopbackTarget(redirectUri: string): { host: string; port: number; path: string } {
     const url = new URL(redirectUri);
-    // URL.hostname wraps IPv6 literals in brackets; Node's listen() wants them bare.
-    const hostname = url.hostname.replace(/^\[|\]$/g, "");
-    if (hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "::1") {
-        throw new Error(`APS_CALLBACK_URL must be a loopback URL (localhost, 127.0.0.1 or [::1]). Got: ${redirectUri}`);
+    if (url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+        throw new Error(`APS_CALLBACK_URL must be a loopback URL (localhost or 127.0.0.1). Got: ${redirectUri}`);
     }
     // Binding the name "localhost" follows the resolver to just one of ::1 / 127.0.0.1.
     // Pin it to the IPv4 address RFC 8252 recommends; browsers try both families anyway.
-    const host = hostname === "localhost" ? "127.0.0.1" : hostname;
-    return { host, port: url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80, path: url.pathname };
+    return { host: "127.0.0.1", port: Number(url.port || 80), path: url.pathname };
 }
 
 /**
@@ -48,7 +45,7 @@ export async function beginInteractiveSignIn(provider: ThreeLeggedAuthProvider, 
     // so a stray or forged callback can't complete somebody else's sign-in.
     const state = randomUUID();
 
-    const callbackServer = await startCallbackServer({ host, port, path, state, timeoutMs: SIGN_IN_TIMEOUT_MS });
+    const listener = await startCallbackListener({ host, port, path, state, timeoutMs: SIGN_IN_TIMEOUT_MS });
 
     let authUrl: string;
     try {
@@ -56,11 +53,9 @@ export async function beginInteractiveSignIn(provider: ThreeLeggedAuthProvider, 
         // the host/port/path the listener above was resolved to.
         authUrl = await provider.generateAuthUrl(scopes, state);
     } catch (error) {
-        callbackServer.close();
+        listener.close();
         throw error;
     }
 
-    const ready = callbackServer.waitForCode().then((code) => provider.exchangeCode(code));
-
-    return { authUrl, ready };
+    return { authUrl, ready: listener.code.then((code) => provider.exchangeCode(code)) };
 }
