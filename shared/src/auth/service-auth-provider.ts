@@ -7,13 +7,8 @@ const TOKEN_ENDPOINT = "https://developer.api.autodesk.com/authentication/v2/tok
 const JWT_BEARER_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /**
- * Secure Service Account (SSA): a non-human APS identity. There is no interactive
- * login and no refresh token to manage - instead, a short-lived JWT assertion is
- * signed with the service account's private key and exchanged for an access token
- * every time the cached one is close to expiring.
- *
- * See https://aps.autodesk.com/en/docs/ssa/v1/developers_guide/overview/ for how to
- * create a service account and register its public key with APS.
+ * Secure Service Account (SSA): a non-human APS identity with no interactive login - a JWT assertion
+ * signed with its private key is exchanged for a token. See https://aps.autodesk.com/en/docs/ssa/v1/developers_guide/overview/
  */
 export class ServiceAuthProvider implements IAuthenticationProvider {
     private cached: { accessToken: string; expiresAt: number } | undefined;

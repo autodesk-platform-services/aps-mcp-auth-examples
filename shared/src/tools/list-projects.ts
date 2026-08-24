@@ -2,12 +2,8 @@ import { DataManagementClient } from "@aps_sdk/data-management";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
 /**
- * Lists every hub the given APS identity can see, and every project within each
- * hub. Pure function of `authenticationProvider` - safe to call directly from a
- * tool handler regardless of which auth pattern (2LO/3LO/PKCE/SSA) is in use.
- *
- * Reads only the first page of each response and fans out over hubs without a
- * concurrency cap; see "A note on scope" in the root README.
+ * Lists every hub the given APS identity can see, and every project within each hub. A pure
+ * function of `authenticationProvider`, so any auth pattern (2LO/3LO/PKCE/SSA) can call it.
  */
 async function listProjects(authenticationProvider: IAuthenticationProvider) {
     const client = new DataManagementClient({ authenticationProvider });
@@ -29,10 +25,7 @@ async function listProjects(authenticationProvider: IAuthenticationProvider) {
     };
 }
 
-/**
- * Bundles the name, config, and handler of the `list-projects` tool - the only
- * symbol an MCP server needs to import to register it.
- */
+/** Bundles the name, config, and handler of `list-projects` - all a server needs to register it. */
 export const listProjectsTool = {
     name: "list-projects",
     config: {

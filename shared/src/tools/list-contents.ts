@@ -10,10 +10,8 @@ const inputSchema = z.object({
 type ListContentsInput = z.infer<typeof inputSchema>;
 
 /**
- * Lists a project's top-level folders (when `folderId` is omitted) or a specific
- * folder's contents (subfolders and items). Pure function of
- * `authenticationProvider` - safe to call directly from a tool handler regardless
- * of which auth pattern (2LO/3LO/PKCE/SSA) is in use.
+ * Lists a project's top-level folders (when `folderId` is omitted) or a specific folder's
+ * contents. A pure function of `authenticationProvider`, so any auth pattern can call it.
  */
 async function listContents(authenticationProvider: IAuthenticationProvider, input: ListContentsInput) {
     const { hubId, projectId, folderId } = input;
@@ -38,10 +36,7 @@ async function listContents(authenticationProvider: IAuthenticationProvider, inp
     };
 }
 
-/**
- * Bundles the name, config, and handler of the `list-contents` tool - the only
- * symbol an MCP server needs to import to register it.
- */
+/** Bundles the name, config, and handler of `list-contents` - all a server needs to register it. */
 export const listContentsTool = {
     name: "list-contents",
     config: {

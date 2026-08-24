@@ -8,9 +8,8 @@ export interface CallbackListener {
 }
 
 /**
- * Binds an HTTP server to a loopback address and waits there for the OAuth redirect.
- * Resolves as soon as it is listening - not when the user finishes - so the caller can
- * hand out the authorization URL and let `code` settle in the background.
+ * Binds an HTTP server to a loopback address and waits there for the OAuth redirect. Resolves
+ * as soon as it is listening, so the caller can hand out the URL and let `code` settle later.
  */
 export async function startCallbackListener(opts: {
     host: string;
@@ -36,9 +35,8 @@ export async function startCallbackListener(opts: {
             return;
         }
 
-        // `Connection: close` so this response leaves no keep-alive socket holding the
-        // port, and settle only once it has flushed - close() runs the moment the promise
-        // settles, and would otherwise truncate the page meant for the user.
+        // `Connection: close` so no keep-alive socket holds the port, and settle only once the
+        // response flushed - close() runs as soon as the promise settles and would truncate it.
         const reply = (status: number, message: string, settle: () => void) => {
             res.writeHead(status, { "content-type": "text/html; charset=utf-8", connection: "close" });
             res.end(`<!doctype html><meta charset="utf-8"><title>OAuth</title><p style="font:16px system-ui;padding:2rem">${message}</p>`, settle);

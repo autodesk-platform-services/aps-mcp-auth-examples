@@ -2,12 +2,8 @@ import * as oauth from "oauth4webapi";
 import type { OAuthMetadata } from "@modelcontextprotocol/server";
 
 /**
- * Fetches the OpenID Connect (`"oidc"`, the default) or OAuth 2.0 Authorization Server
- * (RFC 8414, `"oauth2"`) discovery document for `issuer`, which each remote example
- * re-publishes via `mcpAuthMetadataRouter` so MCP clients can find its authorization
- * server. Delegated to `oauth4webapi`, which places the `.well-known/...` suffix
- * correctly for issuers that have a path component and checks that the returned
- * `issuer` matches the one requested. Runs at startup, so failures name the issuer.
+ * Fetches the OpenID Connect (`"oidc"`, the default) or OAuth 2.0 (RFC 8414, `"oauth2"`)
+ * discovery document for `issuer`, which the remote examples re-publish to MCP clients.
  */
 export async function fetchOAuthMetadata(issuer: string | URL, algorithm: "oidc" | "oauth2" = "oidc"): Promise<OAuthMetadata> {
     const issuerUrl = new URL(issuer);

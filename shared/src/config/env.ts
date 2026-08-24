@@ -1,5 +1,5 @@
-// Environment-variable readers. They throw rather than exiting: killing the process is
-// the caller's decision. Each server turns a throw into a one-line message and exit(1).
+// Environment-variable readers. They throw rather than exiting, so misconfiguration
+// surfaces at startup and killing the process stays the caller's decision.
 
 /** Reads `name` from `env`, throwing if it is unset or empty. */
 export function requireEnv(env: NodeJS.ProcessEnv, name: string): string {

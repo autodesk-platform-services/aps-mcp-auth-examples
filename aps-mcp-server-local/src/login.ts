@@ -21,22 +21,14 @@ function loopbackTarget(redirectUri: string): { host: string; port: number; path
     if (url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
         throw new Error(`APS_CALLBACK_URL must be a loopback URL (localhost or 127.0.0.1). Got: ${redirectUri}`);
     }
-    // Binding the name "localhost" follows the resolver to just one of ::1 / 127.0.0.1.
-    // Pin it to the IPv4 address RFC 8252 recommends; browsers try both families anyway.
+    // Binding the name "localhost" follows the resolver to just one of ::1 / 127.0.0.1, so
+    // pin it to the IPv4 address RFC 8252 recommends; browsers try both families anyway.
     return { host: "127.0.0.1", port: Number(url.port || 80), path: url.pathname };
 }
 
 /**
- * Starts a one-time, interactive 3LO/PKCE sign-in for local tools: binds a short-lived
- * HTTP server to the loopback callback URL, then resolves with the APS authorization
- * URL to send the user to.
- *
- * It resolves as soon as that server is listening rather than waiting for the user, so
- * a caller can hand `authUrl` straight back as a tool result and let `ready` settle in
- * the background. A later call can await `ready`, or just retry after the user signs in.
- *
- * The redirect URI comes from `provider`, so the address we listen on and the one APS
- * redirects to cannot drift apart. It must be registered on the APS app.
+ * Starts a one-time, interactive 3LO/PKCE sign-in for local tools, resolving as soon as the
+ * loopback listener is up so the caller can hand `authUrl` back and let `ready` settle later.
  */
 export async function beginInteractiveSignIn(provider: ThreeLeggedAuthProvider, scopes?: string[]): Promise<PendingSignIn> {
     const { host, port, path } = loopbackTarget(provider.redirectUri);

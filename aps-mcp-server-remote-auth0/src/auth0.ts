@@ -4,14 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { LRUCache } from "lru-cache";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode, type CallToolResult } from "@modelcontextprotocol/server";
-import {
-    createApsAuthProvider,
-    isDelegatedMode,
-    ThreeLeggedAuthProvider,
-    NotSignedInError,
-    type ApsAuthConfig,
-    type WithApsAuth,
-} from "@aps-mcp-auth-examples/shared";
+import { createApsAuthProvider, isDelegatedMode, NotSignedInError, ThreeLeggedAuthProvider, type ApsAuthConfig, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
 /** Idle timeout for a per-user APS session; sliding, so an active user is never cut off. */
@@ -31,8 +24,8 @@ export function createTokenVerifier(issuer: string, audience: string): OAuthToke
             } catch (error) {
                 throw new OAuthError(OAuthErrorCode.InvalidToken, (error as Error).message);
             }
-            // Every APS identity below is keyed on `sub`; without it, distinct callers would
-            // collapse onto one cache entry and share an APS identity.
+            // Every APS identity below is keyed on `sub`; without it, distinct callers
+            // would collapse onto one cache entry and share an APS identity.
             const sub = payload.sub;
             if (typeof sub !== "string" || sub.length === 0) {
                 throw new OAuthError(OAuthErrorCode.InvalidToken, "Access token has no 'sub' claim identifying the caller.");
@@ -49,15 +42,14 @@ export function createTokenVerifier(issuer: string, audience: string): OAuthToke
 }
 
 /**
- * Drives Layer 2 (this server -> APS) auth: resolves/caches one APS identity per
- * Layer-1 user, and, in 3LO/PKCE mode, the out-of-band sign-in flow that establishes it.
+ * Drives Layer 2 (this server -> APS) auth: resolves/caches one APS identity per Layer-1
+ * user, and, in 3LO/PKCE mode, the out-of-band sign-in flow that establishes it.
  */
 export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
     // 2LO/SSA share one app-wide identity; 3LO/PKCE get a provider per caller.
     const sharedApsProvider = isDelegatedMode(apsConfig.mode) ? undefined : createApsAuthProvider(apsConfig);
-    // Idle timeout (updateAgeOnGet) so an active user is never cut off; `max` is just a
-    // safety net against unbounded growth, not an expected ceiling on concurrent users.
-    // Per-instance: scaling out means moving this to a shared store.
+    // Idle timeout (updateAgeOnGet) so an active user is never cut off; `max` is just a safety
+    // net against unbounded growth. Per-instance: scaling out means moving this to a shared store.
     const userApsProviders = new LRUCache<string, IAuthenticationProvider>({
         max: 10_000,
         ttl: IDLE_SESSION_TTL_MS,

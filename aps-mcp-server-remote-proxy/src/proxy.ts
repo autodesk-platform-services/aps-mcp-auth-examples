@@ -1,16 +1,6 @@
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
-import {
-    createApsAuthProvider,
-    isDelegatedMode,
-    readApsAuthConfigFromEnv,
-    readApsAuthMode,
-    requireEnv,
-    requireNumber,
-    requireUrl,
-    StaticAuthProvider,
-    type ApsAuthMode,
-} from "@aps-mcp-auth-examples/shared";
+import { createApsAuthProvider, isDelegatedMode, readApsAuthConfigFromEnv, readApsAuthMode, requireEnv, requireNumber, requireUrl, StaticAuthProvider, type ApsAuthMode } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
 export interface ProxyConfig {
@@ -40,8 +30,8 @@ export function readProxyConfig(env: NodeJS.ProcessEnv = process.env): ProxyConf
         apsAuthMode,
         exchangeClientId: requireEnv(env, "APS_CLIENT_ID"),
         exchangeClientSecret: requireEnv(env, "APS_CLIENT_SECRET"),
-        // 3LO/PKCE get their token from the exchange, so no provider is built here. 2LO/SSA
-        // reuse the same env reader as every other example. See this folder's README.
+        // 3LO/PKCE get their token from the exchange, so no provider is built here;
+        // 2LO/SSA reuse the same env reader as every other example.
         sharedApsProvider: isDelegatedMode(apsAuthMode) ? undefined : createApsAuthProvider(readApsAuthConfigFromEnv(env)),
     };
 }
@@ -58,12 +48,8 @@ interface ExchangeResponse {
 }
 
 /**
- * Builds a verifier that confirms a bearer token was actually issued by
- * simple-oauth-proxy, by handing it to the proxy's `/internal/exchange` endpoint and
- * getting back the upstream APS token the proxy holds for that user.
- *
- * This runs on every request. A production server would cache the result per MCP token
- * until the APS token nears expiry, rather than adding a round trip to each tool call.
+ * Builds a verifier that exchanges a bearer token at the proxy's `/internal/exchange` endpoint
+ * for that user's upstream APS token. Runs per request; production would cache the result.
  */
 export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVerifier {
     const exchangeUrl = new URL("/internal/exchange", config.authProxyInternalUrl);
@@ -77,7 +63,7 @@ export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVeri
                 body: new URLSearchParams({ token }).toString(),
             });
             if (!response.ok) {
-                // Must throw an OAuthError (not a plain Error) - that's what tells
+                // Must throw an OAuthError (not a plain Error): that's what tells
                 // requireBearerAuth to answer 401 rather than a generic 500.
                 throw new OAuthError(OAuthErrorCode.InvalidToken, `Token exchange failed with HTTP ${response.status}`);
             }
@@ -86,8 +72,8 @@ export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVeri
                 throw new OAuthError(OAuthErrorCode.InvalidToken, "Token is not active");
             }
 
-            // 3LO and PKCE look identical here: the user-facing flow happened inside the proxy,
-            // so this server never runs a sign-in - it just wraps the token it was handed.
+            // 3LO and PKCE look identical here: the user-facing flow happened inside the
+            // proxy, so this server just wraps the token it was handed.
             if (config.sharedApsProvider === undefined && !exchanged.upstream_access_token) {
                 throw new OAuthError(
                     OAuthErrorCode.InvalidToken,

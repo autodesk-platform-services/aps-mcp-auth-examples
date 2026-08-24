@@ -2,79 +2,60 @@ import express from "express";
 import { getOAuthProtectedResourceMetadataUrl, hostHeaderValidation, mcpAuthMetadataRouter, requireBearerAuth } from "@modelcontextprotocol/express";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import {
-    fetchOAuthMetadata,
-    readApsAuthConfigFromEnv,
-    registerApsTools,
-    requireEnv,
-    requireNumber,
-    requireUrl,
-} from "@aps-mcp-auth-examples/shared";
+import { fetchOAuthMetadata, readApsAuthConfigFromEnv, registerApsTools, requireEnv, requireNumber, requireUrl } from "@aps-mcp-auth-examples/shared";
 import { createApsSignInRelay, createTokenVerifier } from "./auth0.js";
 
-const MCP_SERVER_NAME = "APS MCP Server (Auth0)";
+const AUTH0_DOMAIN = requireEnv(process.env, "AUTH0_DOMAIN");
+const PORT = requireNumber(process.env, "PORT", 8081);
 
-async function main(): Promise<void> {
-    const AUTH0_DOMAIN = requireEnv(process.env, "AUTH0_DOMAIN");
-    const PORT = requireNumber(process.env, "PORT", 8081);
+// Full base URL with scheme. Auth0's API Identifier (audience) is derived from it as
+// <PUBLIC_URL>/mcp, so it must match exactly.
+const publicUrl = requireUrl(process.env, "PUBLIC_URL");
 
-    // Full base URL with scheme. Auth0's API Identifier (audience) is derived from it as
-    // <PUBLIC_URL>/mcp, so it must match exactly.
-    const publicUrl = requireUrl(process.env, "PUBLIC_URL");
+const AUTH0_ISSUER = `https://${AUTH0_DOMAIN}/`;
+const MCP_SERVER_URL = new URL("/mcp", publicUrl);
+const AUTH0_AUDIENCE = MCP_SERVER_URL.toString();
 
-    const AUTH0_ISSUER = `https://${AUTH0_DOMAIN}/`;
-    const MCP_SERVER_URL = new URL("/mcp", publicUrl);
-    const AUTH0_AUDIENCE = MCP_SERVER_URL.toString();
+const tokenVerifier = createTokenVerifier(AUTH0_ISSUER, AUTH0_AUDIENCE);
+const { withApsFor, callbackRouter } = createApsSignInRelay(readApsAuthConfigFromEnv());
 
-    const tokenVerifier = createTokenVerifier(AUTH0_ISSUER, AUTH0_AUDIENCE);
-    const { withApsFor, callbackRouter } = createApsSignInRelay(readApsAuthConfigFromEnv());
+const app = express();
 
-    const app = express();
+// DNS rebinding protection.
+app.use(hostHeaderValidation([publicUrl.hostname]));
 
-    // DNS rebinding protection.
-    app.use(hostHeaderValidation([publicUrl.hostname]));
+// Advertise Auth0 as the authorization server for this MCP server, so MCP clients
+// can discover it and obtain Auth0-issued access tokens for /mcp.
+app.use(
+    mcpAuthMetadataRouter({
+        oauthMetadata: await fetchOAuthMetadata(AUTH0_ISSUER),
+        resourceServerUrl: MCP_SERVER_URL,
+    }),
+);
 
-    // Advertise Auth0 as the authorization server for this MCP server, so MCP clients
-    // can discover it and obtain Auth0-issued access tokens for /mcp.
-    app.use(
-        mcpAuthMetadataRouter({
-            oauthMetadata: await fetchOAuthMetadata(AUTH0_ISSUER),
-            resourceServerUrl: MCP_SERVER_URL,
-            resourceName: MCP_SERVER_NAME,
-        }),
-    );
+// Handles the out-of-band APS sign-in flow for 3LO/PKCE callers.
+app.use(callbackRouter);
 
-    // Handles the out-of-band APS sign-in flow for 3LO/PKCE callers.
-    app.use(callbackRouter);
+// Rejects requests to /mcp that lack a valid Auth0-issued bearer token.
+const authMiddleware = requireBearerAuth({
+    verifier: tokenVerifier,
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(MCP_SERVER_URL),
+});
 
-    // Rejects requests to /mcp that lack a valid Auth0-issued bearer token.
-    const authMiddleware = requireBearerAuth({
-        verifier: tokenVerifier,
-        resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(MCP_SERVER_URL),
-    });
+// createMcpHandler builds a fresh server PER REQUEST (no session), keyed only on the Layer-1
+// caller (ctx.authInfo), so tool calls resolve to that Auth0 user's own APS identity.
+const mcpHandler = createMcpHandler((ctx) => {
+    const sub = ctx.authInfo?.extra?.sub;
+    // Unreachable: createTokenVerifier already rejects such tokens.
+    if (typeof sub !== "string" || sub.length === 0) {
+        throw new Error("Authenticated request carries no subject; refusing to serve a shared APS identity.");
+    }
+    const server = new McpServer({ name: "aps-mcp-server-remote-auth0", version: "0.1.0" }, { capabilities: { tools: {} } });
+    registerApsTools(server, withApsFor(sub));
+    return server;
+});
+app.all("/mcp", authMiddleware, toNodeHandler(mcpHandler));
 
-    // createMcpHandler builds a fresh server PER REQUEST (no session), keyed only on
-    // the Layer-1-validated caller (ctx.authInfo, set by tokenVerifier above), so each
-    // caller's tool calls resolve to that Auth0 user's own APS identity.
-    const mcpHandler = createMcpHandler((ctx) => {
-        const sub = ctx.authInfo?.extra?.sub;
-        // Unreachable: createTokenVerifier already rejects such tokens.
-        if (typeof sub !== "string" || sub.length === 0) {
-            throw new Error("Authenticated request carries no subject; refusing to serve a shared APS identity.");
-        }
-        const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
-        registerApsTools(server, withApsFor(sub));
-        return server;
-    });
-    app.all("/mcp", authMiddleware, toNodeHandler(mcpHandler));
-
-    app.listen(PORT, () => {
-        console.log(`MCP server listening on port ${PORT}`);
-    });
-}
-
-main().catch((error) => {
-    // Config and discovery failures throw, so report one readable line, not a rejection trace.
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
+app.listen(PORT, () => {
+    console.log(`MCP server listening on port ${PORT}`);
 });
