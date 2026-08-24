@@ -29,6 +29,27 @@
                 "<node_internals>/**"
             ],
             "type": "node"
+        },
+        {
+            "name": "Simple OAuth Proxy",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "simple_oauth_proxy",
+            "cwd": "${workspaceFolder}/simple-oauth-proxy",
+            "python": "${workspaceFolder}/simple-oauth-proxy/.venv/bin/python",
+            "envFile": "${workspaceFolder}/simple-oauth-proxy/.env",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ],
+    "compounds": [
+        {
+            "name": "APS MCP Server + Simple OAuth Proxy",
+            "configurations": [
+                "Simple OAuth Proxy",
+                "APS MCP Server (OAuth Proxy)"
+            ],
+            "stopAll": true
         }
     ]
 }
