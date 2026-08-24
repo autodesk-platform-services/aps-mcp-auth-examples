@@ -29,8 +29,9 @@ Two independent OAuth relationships meet here, and they never mix:
 
 The Layer-1 token is **never** forwarded to APS.
 
-The server is fully stateless: a fresh MCP server instance is built per HTTP
-request (no `Mcp-Session-Id`), from just the validated Layer-1 subject.
+MCP transport is sessionless: a fresh server instance is built per HTTP request
+(no `Mcp-Session-Id`) from the validated Layer-1 subject. APS providers and
+pending sign-ins remain process-local state for this example.
 
 ## Authentication flow
 

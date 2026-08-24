@@ -1,6 +1,6 @@
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
-import { createApsAuthProvider, isDelegatedMode, readApsAuthMode, requireEnv, requireNumber, requireUrl, StaticAuthProvider, type ApsAuthMode } from "@aps-mcp-auth-examples/shared";
+import { readApsAuthMode, requireEnv, requireNumber, requireUrl, StaticAuthProvider, type ApsAuthMode } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
 export interface ProxyConfig {
@@ -15,8 +15,6 @@ export interface ProxyConfig {
     /** Shared with the proxy (same APS app); doubles as the Basic auth credentials on /internal/exchange. */
     exchangeClientId: string;
     exchangeClientSecret: string;
-    /** One shared APS identity for 2LO/SSA; undefined for 3LO/PKCE, which use the exchange's token. */
-    sharedApsProvider?: IAuthenticationProvider;
 }
 
 export function readProxyConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
@@ -30,9 +28,6 @@ export function readProxyConfig(env: NodeJS.ProcessEnv = process.env): ProxyConf
         apsAuthMode,
         exchangeClientId: requireEnv(env, "APS_CLIENT_ID"),
         exchangeClientSecret: requireEnv(env, "APS_CLIENT_SECRET"),
-        // 3LO/PKCE get their token from the exchange, so no provider is built here;
-        // 2LO/SSA reuse the same env reader as every other example.
-        sharedApsProvider: isDelegatedMode(apsAuthMode) ? undefined : createApsAuthProvider(env),
     };
 }
 
@@ -51,7 +46,7 @@ interface ExchangeResponse {
  * Builds a verifier that exchanges a bearer token at the proxy's `/internal/exchange` endpoint
  * for that user's upstream APS token. Runs per request; production would cache the result.
  */
-export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVerifier {
+export function createTokenExchangeVerifier(config: ProxyConfig, sharedApsProvider?: IAuthenticationProvider): OAuthTokenVerifier {
     const exchangeUrl = new URL("/internal/exchange", config.authProxyInternalUrl);
     const basicAuth = Buffer.from(`${config.exchangeClientId}:${config.exchangeClientSecret}`).toString("base64");
 
@@ -74,7 +69,7 @@ export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVeri
 
             // 3LO and PKCE look identical here: the user-facing flow happened inside the
             // proxy, so this server just wraps the token it was handed.
-            if (config.sharedApsProvider === undefined && !exchanged.upstream_access_token) {
+            if (sharedApsProvider === undefined && !exchanged.upstream_access_token) {
                 throw new OAuthError(
                     OAuthErrorCode.InvalidToken,
                     `APS_AUTH_MODE=${config.apsAuthMode} expects a per-user APS token, but the exchange returned none.`,
@@ -86,7 +81,7 @@ export function createTokenExchangeVerifier(config: ProxyConfig): OAuthTokenVeri
                 clientId: exchanged.client_id ?? "",
                 scopes: exchanged.scope?.split(" ").filter(Boolean) ?? [],
                 expiresAt: exchanged.expires_at,
-                extra: { authProvider: config.sharedApsProvider ?? new StaticAuthProvider(exchanged.upstream_access_token!) },
+                extra: { authProvider: sharedApsProvider ?? new StaticAuthProvider(exchanged.upstream_access_token!) },
             };
         },
     };

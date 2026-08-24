@@ -1,8 +1,8 @@
 import express from "express";
 import { getOAuthProtectedResourceMetadataUrl, hostHeaderValidation, mcpAuthMetadataRouter, requireBearerAuth } from "@modelcontextprotocol/express";
 import { toNodeHandler } from "@modelcontextprotocol/node";
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { fetchOAuthMetadata, registerApsTools, requireEnv, requireNumber, requireUrl } from "@aps-mcp-auth-examples/shared";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+import { createApsToolServer, fetchOAuthMetadata, requireEnv, requireNumber, requireUrl } from "@aps-mcp-auth-examples/shared";
 import { createApsSignInRelay, createTokenVerifier } from "./auth0.js";
 
 const AUTH0_DOMAIN = requireEnv(process.env, "AUTH0_DOMAIN");
@@ -46,13 +46,10 @@ const authMiddleware = requireBearerAuth({
 // caller (ctx.authInfo), so tool calls resolve to that Auth0 user's own APS identity.
 const mcpHandler = createMcpHandler((ctx) => {
     const sub = ctx.authInfo?.extra?.sub;
-    // Unreachable: createTokenVerifier already rejects such tokens.
     if (typeof sub !== "string" || sub.length === 0) {
         throw new Error("Authenticated request carries no subject; refusing to serve a shared APS identity.");
     }
-    const server = new McpServer({ name: "aps-mcp-server-remote-auth0", version: "0.1.0" }, { capabilities: { tools: {} } });
-    registerApsTools(server, withApsFor(sub));
-    return server;
+    return createApsToolServer("aps-mcp-server-remote-auth0", withApsFor(sub));
 });
 app.all("/mcp", authMiddleware, toNodeHandler(mcpHandler));
 

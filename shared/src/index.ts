@@ -12,4 +12,4 @@ export { requireEnv, requireUrl, requireNumber } from "./config/env.js";
 
 export { fetchOAuthMetadata } from "./util/fetch-oauth-metadata.js";
 
-export { registerApsTools, type WithApsAuth } from "./tools/register.js";
+export { createApsToolServer, registerApsTools, type WithApsAuth } from "./tools/register.js";

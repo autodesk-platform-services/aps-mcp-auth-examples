@@ -1,4 +1,4 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { listContentsTool } from "./list-contents.js";
 import { listProjectsTool } from "./list-projects.js";
@@ -18,4 +18,11 @@ export function registerApsTools(server: McpServer, withAuth: WithApsAuth): void
     server.registerTool(listContentsTool.name, listContentsTool.config, (input) =>
         withAuth((authProvider) => listContentsTool.handler(authProvider, input)),
     );
+}
+
+/** Creates a standard APS MCP server with the tools registered for one caller's auth flow. */
+export function createApsToolServer(name: string, withAuth: WithApsAuth): McpServer {
+    const server = new McpServer({ name, version: "0.1.0" }, { capabilities: { tools: {} } });
+    registerApsTools(server, withAuth);
+    return server;
 }

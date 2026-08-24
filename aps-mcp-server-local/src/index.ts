@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { createApsAuthProvider, NotSignedInError, registerApsTools, ThreeLeggedAuthProvider, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
+import { createApsAuthProvider, createApsToolServer, NotSignedInError, ThreeLeggedAuthProvider, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { beginInteractiveSignIn, type PendingSignIn } from "./login.js";
 
@@ -45,7 +44,5 @@ const withAuth: WithApsAuth = async (handler: (authProvider: IAuthenticationProv
 
 // Single local process talking stdio to one MCP client. No per-request auth needed.
 serveStdio(() => {
-    const server = new McpServer({ name: "aps-mcp-server-local", version: "0.1.0" }, { capabilities: { tools: {} } });
-    registerApsTools(server, withAuth);
-    return server;
+    return createApsToolServer("aps-mcp-server-local", withAuth);
 });
