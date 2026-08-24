@@ -7,7 +7,7 @@
 				"start"
 			],
 			"cwd": "${workspaceFolder}/aps-mcp-server-local",
-			"envFile": "${workspaceFolder}/aps-mcp-server-local/.env.3lo"
+			"envFile": "${workspaceFolder}/aps-mcp-server-local/.env"
 		},
 		"aps-mcp-server-remote-proxy": {
 			"url": "http://localhost:8082/mcp",

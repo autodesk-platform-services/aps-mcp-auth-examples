@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { importPKCS8, SignJWT } from "jose";
+import { createPrivateKey, randomUUID } from "node:crypto";
+import { SignJWT } from "jose";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { DEFAULT_SCOPES, EXPIRY_SAFETY_MARGIN_MS } from "./constants.js";
 
@@ -50,7 +50,10 @@ export class ServiceAuthProvider implements IAuthenticationProvider {
 
     /** The signed JWT that stands in for a client secret: proof we hold the service account's private key. */
     private async createAssertion(scopes: string[]): Promise<string> {
-        const privateKey = await importPKCS8(this.privateKeyPem, "RS256");
+        // node:crypto detects PKCS#1 ("RSA PRIVATE KEY") vs PKCS#8 ("PRIVATE KEY") from the PEM header,
+        // so this accepts both - unlike jose's importPKCS8, which only accepts PKCS#8. APS issues SSA
+        // keys in PKCS#1 form, so this needs to handle that.
+        const privateKey = createPrivateKey(this.privateKeyPem);
         return new SignJWT({ scope: scopes.join(" ") })
             .setProtectedHeader({ alg: "RS256", kid: this.keyId })
             .setIssuer(this.clientId)
