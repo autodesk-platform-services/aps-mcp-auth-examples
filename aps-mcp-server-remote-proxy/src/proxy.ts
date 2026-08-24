@@ -1,6 +1,6 @@
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
-import { createApsAuthProvider, isDelegatedMode, readApsAuthConfigFromEnv, readApsAuthMode, requireEnv, requireNumber, requireUrl, StaticAuthProvider, type ApsAuthMode } from "@aps-mcp-auth-examples/shared";
+import { createApsAuthProvider, isDelegatedMode, readApsAuthMode, requireEnv, requireNumber, requireUrl, StaticAuthProvider, type ApsAuthMode } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
 export interface ProxyConfig {
@@ -32,7 +32,7 @@ export function readProxyConfig(env: NodeJS.ProcessEnv = process.env): ProxyConf
         exchangeClientSecret: requireEnv(env, "APS_CLIENT_SECRET"),
         // 3LO/PKCE get their token from the exchange, so no provider is built here;
         // 2LO/SSA reuse the same env reader as every other example.
-        sharedApsProvider: isDelegatedMode(apsAuthMode) ? undefined : createApsAuthProvider(readApsAuthConfigFromEnv(env)),
+        sharedApsProvider: isDelegatedMode(apsAuthMode) ? undefined : createApsAuthProvider(env),
     };
 }
 

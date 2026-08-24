@@ -7,7 +7,7 @@ export { NotSignedInError, ThreeLeggedAuthProvider } from "./auth/three-legged-a
 export { createApsAuthProvider } from "./auth/auth-provider-factory.js";
 export { startCallbackListener } from "./auth/callback-server.js";
 
-export { isDelegatedMode, readApsAuthMode, readApsAuthConfigFromEnv, type ApsAuthMode, type ApsAuthConfig } from "./config/aps-auth-config.js";
+export { isDelegatedMode, readApsAuthMode, type ApsAuthMode } from "./config/aps-auth-config.js";
 export { requireEnv, requireUrl, requireNumber } from "./config/env.js";
 
 export { fetchOAuthMetadata } from "./util/fetch-oauth-metadata.js";

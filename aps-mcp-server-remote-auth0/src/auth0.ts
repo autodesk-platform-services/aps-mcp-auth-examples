@@ -4,7 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { LRUCache } from "lru-cache";
 import type { OAuthTokenVerifier } from "@modelcontextprotocol/express";
 import { OAuthError, OAuthErrorCode, type CallToolResult } from "@modelcontextprotocol/server";
-import { createApsAuthProvider, isDelegatedMode, NotSignedInError, ThreeLeggedAuthProvider, type ApsAuthConfig, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
+import { createApsAuthProvider, isDelegatedMode, NotSignedInError, readApsAuthMode, ThreeLeggedAuthProvider, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 
 /** Idle timeout for a per-user APS session; sliding, so an active user is never cut off. */
@@ -45,9 +45,10 @@ export function createTokenVerifier(issuer: string, audience: string): OAuthToke
  * Drives Layer 2 (this server -> APS) auth: resolves/caches one APS identity per Layer-1
  * user, and, in 3LO/PKCE mode, the out-of-band sign-in flow that establishes it.
  */
-export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
+export function createApsSignInRelay(env: NodeJS.ProcessEnv) {
+    const mode = readApsAuthMode(env);
     // 2LO/SSA share one app-wide identity; 3LO/PKCE get a provider per caller.
-    const sharedApsProvider = isDelegatedMode(apsConfig.mode) ? undefined : createApsAuthProvider(apsConfig);
+    const sharedApsProvider = isDelegatedMode(mode) ? undefined : createApsAuthProvider(env);
     // Idle timeout (updateAgeOnGet) so an active user is never cut off; `max` is just a safety
     // net against unbounded growth. Per-instance: scaling out means moving this to a shared store.
     const userApsProviders = new LRUCache<string, IAuthenticationProvider>({
@@ -55,7 +56,7 @@ export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
         ttl: IDLE_SESSION_TTL_MS,
         ttlAutopurge: true,
         updateAgeOnGet: true,
-        memoMethod: () => createApsAuthProvider(apsConfig),
+        memoMethod: () => createApsAuthProvider(env),
     });
 
     // Correlates an APS OAuth `state` back to the Layer-1 user who initiated sign-in.
@@ -101,7 +102,7 @@ export function createApsSignInRelay(apsConfig: ApsAuthConfig) {
             pendingApsLogins.delete(state);
             const authProvider = providerFor(sub);
             if (!(authProvider instanceof ThreeLeggedAuthProvider)) {
-                throw new Error(`APS_AUTH_MODE=${apsConfig.mode} does not use an interactive sign-in`);
+                throw new Error(`APS_AUTH_MODE=${mode} does not use an interactive sign-in`);
             }
             await authProvider.exchangeCode(code);
             res.send("<h1>Signed in.</h1><p>Return to your assistant and try the request again.</p>");

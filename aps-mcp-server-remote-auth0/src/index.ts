@@ -2,7 +2,7 @@ import express from "express";
 import { getOAuthProtectedResourceMetadataUrl, hostHeaderValidation, mcpAuthMetadataRouter, requireBearerAuth } from "@modelcontextprotocol/express";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { fetchOAuthMetadata, readApsAuthConfigFromEnv, registerApsTools, requireEnv, requireNumber, requireUrl } from "@aps-mcp-auth-examples/shared";
+import { fetchOAuthMetadata, registerApsTools, requireEnv, requireNumber, requireUrl } from "@aps-mcp-auth-examples/shared";
 import { createApsSignInRelay, createTokenVerifier } from "./auth0.js";
 
 const AUTH0_DOMAIN = requireEnv(process.env, "AUTH0_DOMAIN");
@@ -17,7 +17,7 @@ const MCP_SERVER_URL = new URL("/mcp", publicUrl);
 const AUTH0_AUDIENCE = MCP_SERVER_URL.toString();
 
 const tokenVerifier = createTokenVerifier(AUTH0_ISSUER, AUTH0_AUDIENCE);
-const { withApsFor, callbackRouter } = createApsSignInRelay(readApsAuthConfigFromEnv());
+const { withApsFor, callbackRouter } = createApsSignInRelay(process.env);
 
 const app = express();
 

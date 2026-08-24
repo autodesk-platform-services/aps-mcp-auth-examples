@@ -3,12 +3,12 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { createApsAuthProvider, NotSignedInError, readApsAuthConfigFromEnv, registerApsTools, ThreeLeggedAuthProvider, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
+import { createApsAuthProvider, NotSignedInError, registerApsTools, ThreeLeggedAuthProvider, type WithApsAuth } from "@aps-mcp-auth-examples/shared";
 import type { IAuthenticationProvider } from "@aps_sdk/autodesk-sdkmanager";
 import { beginInteractiveSignIn, type PendingSignIn } from "./login.js";
 
 // Read auth mode + credentials from env and build the matching APS auth provider.
-const authProvider = createApsAuthProvider(readApsAuthConfigFromEnv());
+const authProvider = createApsAuthProvider();
 
 // Sign-in is lazy: triggered by the first tool call that needs it, and memoized so
 // repeated calls reuse the same link instead of starting a second flow.
