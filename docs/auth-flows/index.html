@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>APS MCP auth flows</title>
+        <link rel="stylesheet" href="flow.css" />
+    </head>
+    <body>
+        <div class="page">
+            <nav class="nav">
+                <a class="active" href="index.html">Overview</a>
+                <a href="local-stdio.html">Local · STDIO</a>
+                <a href="remote-auth0.html">Remote · External IdP (Auth0)</a>
+                <a href="remote-proxy.html">Remote · OAuth proxy</a>
+            </nav>
+
+            <h1>APS MCP auth flows</h1>
+            <p class="subtitle">
+                Animated walkthroughs of how each example in this repo authenticates — from the MCP client, through the MCP server and any authorization server, to the
+                Autodesk Platform Services APIs. Each page shows the architecture and plays the sequence of messages over it, one step at a time, including which component holds
+                which credential.
+            </p>
+
+            <p class="mode-blurb">
+                Every example has <strong>two independent auth layers</strong>. <strong>Layer 1</strong> is MCP client → MCP server: absent for a local STDIO process, OAuth 2.1
+                (MCP spec 2026-07-28 — RFC 9728 discovery, CIMD instead of DCR, RFC 8707 <code>resource</code>) for the remote ones. <strong>Layer 2</strong> is MCP server → APS,
+                selected by <code>APS_AUTH_MODE</code> — 2LO, 3LO, PKCE or SSA — and shared across all examples via <code>shared/</code>.
+            </p>
+
+            <div class="cards">
+                <a class="card" href="local-stdio.html#3lo">
+                    <h2>Local MCP server · STDIO</h2>
+                    <p>
+                        The MCP client spawns the server as a child process; there is no MCP-layer auth. For 3LO/PKCE, the first tool call returns an APS sign-in link that completes
+                        on a short-lived loopback listener.
+                    </p>
+                    <span class="tag">aps-mcp-server-local</span>
+                </a>
+                <a class="card" href="remote-auth0.html#3lo">
+                    <h2>Remote server · External IdP (Auth0)</h2>
+                    <p>
+                        Auth0 is the authorization server for the MCP layer; the server verifies Auth0 JWTs against the JWKS. APS identity is a separate, second login, cached per Auth0
+                        <code>sub</code> and completed at <code>/auth/callback</code>.
+                    </p>
+                    <span class="tag">aps-mcp-server-remote-auth0</span>
+                </a>
+                <a class="card" href="remote-proxy.html#3lo">
+                    <h2>Remote server · OAuth proxy</h2>
+                    <p>
+                        <code>simple-oauth-proxy</code> is the MCP-facing authorization server and an APS client in one, so a single login yields both tokens. The server trades the MCP
+                        token for the APS token via <code>/internal/exchange</code>.
+                    </p>
+                    <span class="tag">aps-mcp-server-remote-proxy + simple-oauth-proxy</span>
+                </a>
+            </div>
+
+            <table class="matrix">
+                <thead>
+                    <tr>
+                        <th><code>APS_AUTH_MODE</code></th>
+                        <th>Local · STDIO</th>
+                        <th>Remote · Auth0</th>
+                        <th>Remote · OAuth proxy</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>2LO</strong><br />client credentials, app identity</td>
+                        <td><a href="local-stdio.html#2lo">No sign-in at all</a> — the server fetches an app token on first use.</td>
+                        <td><a href="remote-auth0.html#2lo">Auth0 login only</a>; every user shares one app-wide APS identity.</td>
+                        <td><a href="remote-proxy.html#2lo">Proxy login gates access</a>; the exchanged APS token is ignored in favour of the app token.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>3LO</strong><br />per-user, confidential client</td>
+                        <td><a href="local-stdio.html#3lo">Sign-in link</a> → APS redirects to <code>127.0.0.1:8080/callback</code>.</td>
+                        <td><a href="remote-auth0.html#3lo">Auth0 login, then an APS sign-in link</a> → <code>PUBLIC_URL/auth/callback</code>, keyed per <code>sub</code>.</td>
+                        <td><a href="remote-proxy.html#3lo">One login through the proxy</a>; the server wraps the user's APS token from the exchange.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>PKCE</strong><br />per-user, public client</td>
+                        <td><a href="local-stdio.html#pkce">As 3LO</a>, with a one-time <code>code_verifier</code> instead of a client secret.</td>
+                        <td><a href="remote-auth0.html#pkce">As 3LO</a>, with a <code>code_verifier</code> on the APS leg.</td>
+                        <td><a href="remote-proxy.html#pkce">Identical to 3LO</a> — the APS flow happens inside the proxy.</td>
+                    </tr>
+                    <tr>
+                        <td><strong>SSA</strong><br />service account, JWT assertion</td>
+                        <td><a href="local-stdio.html#ssa">No sign-in</a> — the server signs an RS256 assertion and trades it for a token.</td>
+                        <td><a href="remote-auth0.html#ssa">Auth0 login only</a>; every user shares the service account's APS identity.</td>
+                        <td><a href="remote-proxy.html#ssa">Proxy login gates access</a>; the server uses the service account instead of the exchanged token.</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <p class="legend">
+                Pages are static and self-contained — serve the repo root with any static file server (e.g. <code>python3 -m http.server</code>) so the source links resolve.
+            </p>
+        </div>
+    </body>
+</html>

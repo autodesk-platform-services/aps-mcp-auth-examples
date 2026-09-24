@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Remote MCP server + OAuth proxy · APS MCP auth flows</title>
+        <link rel="stylesheet" href="flow.css" />
+    </head>
+    <body>
+        <div id="app"></div>
+        <script src="flow.js"></script>
+        <script src="aps-steps.js"></script>
+        <script>
+            const { colors, phaseColors } = ApsSteps;
+            const P = { client: "client", server: "server", browser: "browser", apsAuth: "apsAuth", apsData: "apsData" };
+            const PROXY_CALLBACK = "https://auth.example.com/callback";
+            const CLIENT_ID = "https://client.example/oauth/metadata.json";
+
+            Flow.render({
+                title: "Remote MCP server behind an OAuth proxy",
+                subtitle:
+                    "<code>aps-mcp-server-remote-proxy</code> + <code>simple-oauth-proxy</code> — the proxy is the MCP-facing authorization server <em>and</em> a confidential APS client, " +
+                    "so one login gives the user both an MCP token and an APS token. The MCP server trades the former for the latter over a private <code>/internal/exchange</code> endpoint.",
+                size: [1120, 720],
+                zones: [
+                    { label: "User's machine", x: 20, y: 20, w: 300, h: 640, color: colors.browser },
+                    { label: "MCP clients", x: 67, y: 56, w: 206, h: 316, color: colors.client, minor: true },
+                    { label: "Your infrastructure", x: 360, y: 20, w: 360, h: 640, color: colors.server },
+                    { label: "Autodesk Platform Services", x: 760, y: 20, w: 340, h: 640, color: colors.apsAuth },
+                ],
+                nodes: [
+                    { id: "claude", label: "Claude Desktop", sub: "MCP client", x: 170, y: 120, color: colors.client, client: true },
+                    { id: "vscode", label: "VS Code", sub: "GitHub Copilot agent", x: 170, y: 215, color: colors.client, client: true },
+                    { id: "claude-code", label: "Claude Code", sub: "CLI agent", x: 170, y: 310, color: colors.client, client: true },
+                    { id: "browser", label: "Web browser", sub: "used by the signed-in user", x: 170, y: 575, color: colors.browser },
+                    { id: "proxy", label: "simple-oauth-proxy", sub: "FastMCP OIDCProxy · :8083", x: 540, y: 140, w: 210, color: colors.proxy },
+                    { id: "server", label: "aps-mcp-server", sub: "remote-proxy · /mcp · :8082", x: 540, y: 470, w: 210, color: colors.server },
+                    { id: "apsAuth", label: "APS Authentication", sub: "/authentication/v2", x: 930, y: 170, w: 190, color: colors.apsAuth },
+                    { id: "apsData", label: "Data Management API", sub: "/project/v1 · /data/v1", x: 930, y: 480, w: 190, color: colors.apsData },
+                ],
+                phases: {
+                    discover: { label: "Discovery (RFC 9728)", color: phaseColors.mcp },
+                    proxy: { label: "MCP client ↔ proxy (OAuth 2.1 + CIMD)", color: colors.proxy },
+                    upstream: { label: "Proxy ↔ APS · upstream 3-legged OAuth", color: phaseColors.aps },
+                    exchange: { label: "Server ↔ proxy · /internal/exchange", color: colors.server },
+                    aps: { label: "Server ↔ APS · resolve identity", color: phaseColors.aps },
+                    data: { label: "Tool call → Data Management API", color: phaseColors.data },
+                },
+                modes: {
+                    "2lo": {
+                        label: "2LO",
+                        blurb:
+                            "<strong>Proxy login gates access; APS runs as the app.</strong> The exchange still runs on every request, but only to prove the bearer token is genuine — its APS token is ignored.",
+                        intro:
+                            "<p>The user still signs in to APS through the proxy (that's how the proxy works), but this server calls APS with its own shared <code>AppAuthProvider</code>.</p>",
+                    },
+                    "3lo": {
+                        label: "3LO",
+                        blurb:
+                            "<strong>Per-user APS token from the proxy.</strong> The server wraps the <code>upstream_access_token</code> returned by <code>/internal/exchange</code> in a <code>StaticAuthProvider</code>.",
+                        intro:
+                            "<p>The most natural fit for this pattern: the user's single login (through the proxy) produces the APS token the tools run with. The MCP server never runs an OAuth flow itself.</p>" +
+                            "<p>The proxy always performs APS 3-legged OAuth as a confidential client — it has no <code>APS_AUTH_MODE</code> of its own.</p>",
+                    },
+                    pkce: {
+                        label: "PKCE",
+                        blurb:
+                            "<strong>Identical to 3LO here.</strong> The user-facing APS flow happens entirely inside the proxy, so the server only ever sees the resulting token.",
+                        intro:
+                            "<p><code>APS_AUTH_MODE=pkce</code> and <code>3lo</code> take the same path on this server: both mean “use the per-user token from the exchange”. " +
+                            "If the exchange returns none, the request is rejected with a 401 rather than silently falling back to an app identity.</p>" +
+                            "<p>The PKCE the <em>MCP client</em> uses with the proxy is always on, and unrelated to this switch.</p>",
+                    },
+                    ssa: {
+                        label: "SSA",
+                        blurb:
+                            "<strong>Proxy login gates access; APS runs as a service account.</strong> Like 2LO, the upstream token from the exchange is ignored in favour of a shared <code>ServiceAuthProvider</code>.",
+                        intro: "<p>Useful when every user should see the same, centrally provisioned data, while access to the MCP server is still tied to an Autodesk login.</p>",
+                    },
+                },
+                build(mode, f) {
+                    const delegated = mode === "3lo" || mode === "pkce";
+
+                    f.phase("discover")
+                        .req("client", "server", "POST /mcp (no token)", {
+                            packet: "initialize",
+                            title: "The client connects without a token",
+                            body: "<p>The user adds <code>http://localhost:8082/mcp</code> (or its public URL) as a remote server.</p>",
+                            ref: [".vscode/mcp.json", "aps-mcp-server-remote-proxy/src/index.ts:44"],
+                        })
+                        .res("server", "client", "401 + WWW-Authenticate", {
+                            title: "401 points at the resource metadata",
+                            code:
+                                `HTTP/1.1 401 Unauthorized\nWWW-Authenticate: Bearer error="invalid_token",\n  error_description="Missing Authorization header",\n` +
+                                `  resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`,
+                            ref: "aps-mcp-server-remote-proxy/src/index.ts:30",
+                        })
+                        .req("client", "server", "GET /.well-known/oauth-protected-resource/mcp", {
+                            title: "Fetch the protected-resource metadata",
+                        })
+                        .res("server", "client", "authorization_servers: [proxy]", {
+                            packet: "JSON",
+                            title: "The proxy is the authorization server",
+                            body:
+                                "<p>Not APS: APS can't issue tokens audience-bound to <em>this</em> server, doesn't support CIMD, and has no RFC 8707 resource indicators. " +
+                                "The proxy fills exactly that gap.</p>",
+                            code: `{\n  "resource": "https://mcp.example.com/mcp",\n  "authorization_servers": ["https://auth.example.com"]\n}`,
+                            ref: "aps-mcp-server-remote-proxy/src/index.ts:22",
+                        })
+                        .req("client", "proxy", "GET /.well-known/oauth-authorization-server", {
+                            title: "Discover the proxy's endpoints",
+                            body: "<p>The MCP server fetched the same RFC 8414 document at startup, to re-publish it.</p>",
+                            ref: "aps-mcp-server-remote-proxy/src/index.ts:24",
+                        })
+                        .res("proxy", "client", "endpoints, CIMD, no DCR", {
+                            packet: "JSON",
+                            title: "CIMD on, Dynamic Client Registration off",
+                            body:
+                                "<p>FastMCP's <code>OIDCProxy</code> supports Client ID Metadata Documents natively. DCR has no constructor flag, so the example switches it off " +
+                                "by overriding <code>client_registration_options</code> — no <code>registration_endpoint</code> is advertised.</p>",
+                            code:
+                                `{\n  "issuer": "https://auth.example.com",\n  "authorization_endpoint": "https://auth.example.com/authorize",\n  "token_endpoint": "https://auth.example.com/token",\n` +
+                                `  "client_id_metadata_document_supported": true,\n  "code_challenge_methods_supported": ["S256"]\n}`,
+                            ref: "simple-oauth-proxy/src/simple_oauth_proxy/server.py:49",
+                        });
+
+                    f.phase("proxy")
+                        .self("client", "PKCE pair + authorize URL", {
+                            hold: [["client", "code_verifier · MCP"]],
+                            title: "The client prepares an OAuth 2.1 request",
+                            body: "<p>A URL as <code>client_id</code> (CIMD), mandatory PKCE, and <code>resource</code> naming the MCP server.</p>",
+                            code:
+                                `https://auth.example.com/authorize\n  ?response_type=code\n  &client_id=${CLIENT_ID}\n  &redirect_uri=http://127.0.0.1:33418/\n` +
+                                `  &resource=https://mcp.example.com/mcp\n  &code_challenge=q2Xk…&code_challenge_method=S256\n  &state=a81e…`,
+                        })
+                        .req("client", "browser", "open /authorize", {
+                            packet: "URL",
+                            title: "The client opens the browser",
+                        })
+                        .req("browser", "proxy", "GET /authorize", {
+                            packet: "client_id",
+                            title: "Browser hits the proxy's authorize endpoint",
+                        })
+                        .self("proxy", "CIMD fetch + resource check", {
+                            hold: [["proxy", "client txn · PKCE challenge"]],
+                            title: "Resolve the client and check the audience",
+                            body:
+                                "<p>The proxy fetches the client's metadata document and validates <code>redirect_uri</code> against it.</p>" +
+                                "<p><code>resource_base_url</code> is set to the MCP server's URL, so a <code>resource</code> other than <code>MCP_RESOURCE_URL/mcp</code> is rejected — " +
+                                "without it, the proxy would compare against its <em>own</em> URL and reject every request (“Resource mismatch”).</p>",
+                            ref: ["simple-oauth-proxy/src/simple_oauth_proxy/server.py:35", "simple-oauth-proxy/src/simple_oauth_proxy/config.py:35"],
+                        })
+                        .res("proxy", "browser", "FastMCP consent screen", {
+                            title: "The proxy asks for consent",
+                            body:
+                                "<p>FastMCP shows its own interactive consent page naming the MCP client before handing off to APS — " +
+                                "listed as a known gap in the proxy's README, since APS will show another one.</p>",
+                            ref: "simple-oauth-proxy/README.md",
+                        })
+                        .req("browser", "proxy", "Allow", {
+                            title: "User approves the MCP client",
+                        });
+
+                    f.phase("upstream").res("proxy", "browser", "302 → APS /authorize", {
+                        packet: "state",
+                        title: "Redirect to APS",
+                        body:
+                            "<p>Now the proxy acts as an ordinary <em>confidential APS client</em> (<code>OAUTH_CLIENT_ID</code>, the same APS app as the MCP server). " +
+                            "<code>forward_resource=False</code>: APS has no resource-indicator support, so the MCP client's <code>resource</code> stops here.</p>",
+                        code:
+                            `https://developer.api.autodesk.com/authentication/v2/authorize\n  ?response_type=code\n  &client_id=OAUTH_CLIENT_ID\n  &redirect_uri=${PROXY_CALLBACK}\n` +
+                            `  &scope=OAUTH_SCOPES\n  &state=7d0b…`,
+                        ref: ["simple-oauth-proxy/src/simple_oauth_proxy/server.py:37", "simple-oauth-proxy/src/simple_oauth_proxy/server.py:39"],
+                    });
+                    ApsSteps.authorize(f, P, { redirectLabel: "proxy /callback", redirectUri: PROXY_CALLBACK, pkce: false });
+                    f.req("browser", "proxy", "GET /callback?code&state", {
+                        packet: "code",
+                        title: "APS's redirect reaches the proxy",
+                        body: "<p><code>PROXY_ISSUER_URL/callback</code> must be registered as a callback URL on the APS app.</p>",
+                        ref: "simple-oauth-proxy/src/simple_oauth_proxy/server.py:39",
+                    })
+                        .req("proxy", "apsAuth", "POST /token authorization_code", {
+                            packet: "code+secret",
+                            title: "The proxy redeems the APS code",
+                            body: "<p>Authenticated with <code>client_secret_basic</code> (authlib's default) — APS requires confidential clients to send their secret.</p>",
+                            code: `POST https://developer.api.autodesk.com/authentication/v2/token\nAuthorization: Basic base64(OAUTH_CLIENT_ID:OAUTH_CLIENT_SECRET)\n\ngrant_type=authorization_code&code=Hk3Sm…\n&redirect_uri=${PROXY_CALLBACK}`,
+                            ref: "simple-oauth-proxy/src/simple_oauth_proxy/server.py:40",
+                        })
+                        .res("apsAuth", "proxy", "APS access + refresh token", {
+                            packet: "tokens",
+                            hold: [["proxy", "APS access + refresh · user"]],
+                            title: "The user's APS tokens stay in the proxy",
+                            body:
+                                "<p>Stored in the proxy's token store (<code>MemoryStore</code> — single instance only; production needs a shared store). " +
+                                "Neither the MCP client nor the browser ever sees them.</p>",
+                            ref: "simple-oauth-proxy/src/simple_oauth_proxy/server.py:46",
+                        });
+
+                    f.phase("proxy")
+                        .res("proxy", "browser", "302 → client redirect_uri", {
+                            packet: "code",
+                            drop: [["proxy", "client txn · PKCE challenge"]],
+                            title: "The proxy issues its own code",
+                            body: "<p>A fresh authorization code minted by the proxy for the MCP client — not the APS one.</p>",
+                            code: "HTTP/1.1 302 Found\nLocation: http://127.0.0.1:33418/?code=pX4…&state=a81e…",
+                        })
+                        .req("browser", "client", "code + state", {
+                            packet: "code",
+                            title: "The code reaches the MCP client",
+                        })
+                        .req("client", "proxy", "POST /token", {
+                            packet: "code+verifier",
+                            drop: [["client", "code_verifier · MCP"]],
+                            title: "Redeem the proxy's code",
+                            code: `POST https://auth.example.com/token\n\ngrant_type=authorization_code&code=pX4…\n&client_id=${CLIENT_ID}\n&redirect_uri=http://127.0.0.1:33418/\n&code_verifier=M25iVXpK…\n&resource=https://mcp.example.com/mcp`,
+                        })
+                        .res("proxy", "client", "MCP access token (proxy JWT)", {
+                            packet: "JWT",
+                            hold: [["client", "MCP token (proxy)"]],
+                            title: "The client gets a proxy-issued token",
+                            body:
+                                "<p>Signed by the proxy, audience = the MCP server. The proxy links it to the user's upstream APS tokens, " +
+                                "so it can hand the APS token to the server later.</p>",
+                        });
+
+                    f.phase("exchange")
+                        .req("client", "server", "tools/call + Bearer MCP token", {
+                            packet: "Bearer",
+                            title: "Every request now carries the MCP token",
+                            body: "<p>The client re-initializes with the token, then the model calls <code>list-projects</code>.</p>",
+                        })
+                        .req("server", "proxy", "POST /internal/exchange", {
+                            packet: "Basic",
+                            title: "Trade the MCP token for an APS token",
+                            body:
+                                "<p>The server can't verify the proxy's token by itself, so it asks the proxy. The endpoint is private and not in any discovery document; " +
+                                "it's protected with HTTP Basic auth using the APS app's client credentials, which both services share. " +
+                                "<code>AUTH_PROXY_INTERNAL_URL</code> can point at a private address.</p>",
+                            code: "POST http://simple-oauth-proxy:8083/internal/exchange\nAuthorization: Basic base64(APS_CLIENT_ID:APS_CLIENT_SECRET)\n\ntoken=eyJhbGciOi…",
+                            ref: ["aps-mcp-server-remote-proxy/src/proxy.ts:55", "simple-oauth-proxy/src/simple_oauth_proxy/server.py:61"],
+                        })
+                        .self("proxy", "check Basic, verify, refresh", {
+                            title: "Verify the token, refresh the APS token if needed",
+                            body:
+                                "<p>Credentials are compared in constant time (<code>hmac.compare_digest</code>); malformed input is a 401, never a 500. " +
+                                "<code>load_access_token</code> verifies the proxy-issued JWT and, if the cached APS token is near expiry, refreshes it — persisting the rotated refresh token.</p>",
+                            ref: ["simple-oauth-proxy/src/simple_oauth_proxy/server.py:97", "simple-oauth-proxy/src/simple_oauth_proxy/server.py:78"],
+                        })
+                        .res("proxy", "server", "{ active, upstream_access_token }", {
+                            packet: "JSON",
+                            title: "The current APS token for this user",
+                            code: `{\n  "active": true,\n  "client_id": "${CLIENT_ID}",\n  "scope": "data:read",\n  "expires_at": 1790000000,\n  "upstream_access_token": "eyJ…",\n  "upstream_expires_in": 3421\n}`,
+                            ref: ["simple-oauth-proxy/src/simple_oauth_proxy/server.py:83", "aps-mcp-server-remote-proxy/src/proxy.ts:66"],
+                        });
+
+                    const ignoreBody = (provider) =>
+                        `<p><code>APS_AUTH_MODE=${mode}</code>: the exchange only proved the bearer token is genuine. Its <code>upstream_access_token</code> is ignored and the shared ` +
+                        `<code>${provider}</code> created at startup is used instead, so every user sees the same APS identity.</p>`;
+
+                    if (delegated) {
+                        f.phase("aps").self("server", "StaticAuthProvider(upstream token)", {
+                            hold: [["server", "APS token · user (this request)"]],
+                            title: "Wrap the user's APS token",
+                            body:
+                                "<p>3LO and PKCE are indistinguishable here: the user-facing flow happened inside the proxy. " +
+                                "<code>StaticAuthProvider</code> just returns the token — no sign-in, cache or refresh; the proxy owns all of that.</p>" +
+                                "<p>If the exchange returned no APS token, the request fails with a 401 instead of falling back to an app identity.</p>",
+                            ref: ["aps-mcp-server-remote-proxy/src/proxy.ts:72", "aps-mcp-server-remote-proxy/src/proxy.ts:84", "shared/src/auth/static-auth-provider.ts:7"],
+                        });
+                    } else if (mode === "2lo") {
+                        f.phase("aps");
+                        ApsSteps.appToken(f, P, { pickBody: ignoreBody("AppAuthProvider") });
+                    } else {
+                        f.phase("aps");
+                        ApsSteps.serviceToken(f, P, { pickBody: ignoreBody("ServiceAuthProvider") });
+                    }
+
+                    f.phase("data");
+                    ApsSteps.listProjects(f, P, {
+                        tokenNote: delegated
+                            ? "The Bearer here is the user's APS token, obtained and kept fresh by the proxy."
+                            : "The MCP token and the user's APS token held by the proxy play no part in this call.",
+                    });
+
+                    f.phase(null).note("Every /mcp request repeats the /internal/exchange round trip.", {
+                        title: "Subsequent tool calls",
+                        body:
+                            "<p>No caching on the server, so the flow reads straight through — one extra round trip per request. " +
+                            "A production server would cache the exchange result per MCP token until the APS token nears expiry.</p>" +
+                            "<p>The proxy refreshes the upstream APS token transparently, so users don't sign in again until the APS refresh token itself expires.</p>",
+                        ref: "aps-mcp-server-remote-proxy/README.md",
+                    });
+                },
+            });
+        </script>
+    </body>
+</html>

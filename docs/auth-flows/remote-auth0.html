@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Remote MCP server + Auth0 · APS MCP auth flows</title>
+        <link rel="stylesheet" href="flow.css" />
+    </head>
+    <body>
+        <div id="app"></div>
+        <script src="flow.js"></script>
+        <script src="aps-steps.js"></script>
+        <script>
+            const { colors, phaseColors } = ApsSteps;
+            const P = { client: "client", server: "server", browser: "browser", apsAuth: "apsAuth", apsData: "apsData" };
+            const CALLBACK = "https://mcp.example.com/auth/callback";
+            const CLIENT_ID = "https://client.example/oauth/metadata.json";
+
+            Flow.render({
+                title: "Remote MCP server with an external identity provider (Auth0)",
+                subtitle:
+                    "<code>aps-mcp-server-remote-auth0</code> — a Streamable HTTP server that is an OAuth 2.1 <em>resource server</em>. " +
+                    "Two independent layers: <strong>Layer 1</strong> (MCP client → server) uses Auth0-issued JWTs; " +
+                    "<strong>Layer 2</strong> (server → APS) is whatever <code>APS_AUTH_MODE</code> selects, keyed per Auth0 user.",
+                size: [1120, 720],
+                zones: [
+                    { label: "User's machine", x: 20, y: 20, w: 300, h: 640, color: colors.browser },
+                    { label: "MCP clients", x: 67, y: 56, w: 206, h: 316, color: colors.client, minor: true },
+                    { label: "Auth0 tenant", x: 360, y: 20, w: 360, h: 260, color: colors.auth0 },
+                    { label: "Your infrastructure", x: 360, y: 310, w: 360, h: 350, color: colors.server },
+                    { label: "Autodesk Platform Services", x: 760, y: 20, w: 340, h: 640, color: colors.apsAuth },
+                ],
+                nodes: [
+                    { id: "claude", label: "Claude Desktop", sub: "MCP client", x: 170, y: 120, color: colors.client, client: true },
+                    { id: "vscode", label: "VS Code", sub: "GitHub Copilot agent", x: 170, y: 215, color: colors.client, client: true },
+                    { id: "claude-code", label: "Claude Code", sub: "CLI agent", x: 170, y: 310, color: colors.client, client: true },
+                    { id: "browser", label: "Web browser", sub: "used by the signed-in user", x: 170, y: 575, color: colors.browser },
+                    { id: "auth0", label: "Auth0", sub: "authorization server (MCP layer)", x: 540, y: 150, w: 210, color: colors.auth0 },
+                    { id: "server", label: "aps-mcp-server", sub: "remote-auth0 · PUBLIC_URL/mcp", x: 540, y: 450, w: 210, color: colors.server },
+                    { id: "apsAuth", label: "APS Authentication", sub: "/authentication/v2", x: 930, y: 170, w: 190, color: colors.apsAuth },
+                    { id: "apsData", label: "Data Management API", sub: "/project/v1 · /data/v1", x: 930, y: 480, w: 190, color: colors.apsData },
+                ],
+                phases: {
+                    discover: { label: "Layer 1 · discovery (RFC 9728)", color: phaseColors.mcp },
+                    idp: { label: "Layer 1 · MCP client ↔ Auth0 (OAuth 2.1 + CIMD)", color: colors.auth0 },
+                    verify: { label: "Layer 1 · server verifies the bearer token", color: colors.server },
+                    aps: { label: "Layer 2 · server ↔ APS · resolve identity", color: phaseColors.aps },
+                    signin: { label: "Layer 2 · APS sign-in via /auth/callback", color: colors.loopback },
+                    retry: { label: "Retry the tool call", color: phaseColors.retry },
+                    data: { label: "Tool call → Data Management API", color: phaseColors.data },
+                },
+                modes: {
+                    "2lo": {
+                        label: "2LO",
+                        blurb:
+                            "<strong>Auth0 login + 2-legged APS.</strong> Every Auth0 user is let in, but all of them share one app-wide APS identity — the Auth0 <code>sub</code> only gates access.",
+                        intro:
+                            "<p>Layer 1 is identical in every mode: the MCP client discovers Auth0, signs the user in, and sends an Auth0 JWT with each request.</p>" +
+                            "<p>In 2LO mode Layer 2 is a single <code>AppAuthProvider</code> created at startup, so there is no second sign-in.</p>",
+                    },
+                    "3lo": {
+                        label: "3LO",
+                        blurb:
+                            "<strong>Auth0 login + per-user 3-legged APS.</strong> After the Auth0 login, each user's first tool call returns an APS sign-in link that completes at <code>PUBLIC_URL/auth/callback</code>.",
+                        intro:
+                            "<p>Two logins, two identities: Auth0 says <em>who is calling this server</em>; APS says <em>which Autodesk account the server acts as</em>. " +
+                            "The server links them by keying one <code>ThreeLeggedAuthProvider</code> per Auth0 <code>sub</code>.</p>" +
+                            "<p>Needs <code>APS_CLIENT_ID</code>, <code>APS_CLIENT_SECRET</code> and <code>APS_CALLBACK_URL=PUBLIC_URL/auth/callback</code>.</p>",
+                    },
+                    pkce: {
+                        label: "PKCE",
+                        blurb:
+                            "<strong>Auth0 login + per-user APS PKCE.</strong> Same relay and same <code>/auth/callback</code> as 3LO; the APS leg just proves itself with a <code>code_verifier</code> instead of a secret.",
+                        intro:
+                            "<p>From the server's point of view 3LO and PKCE share one code path (<code>instanceof ThreeLeggedAuthProvider</code>); they differ only in how the provider redeems the code.</p>" +
+                            "<p>Note that the <em>MCP client</em> also uses PKCE with Auth0 in every mode — that's required by OAuth 2.1 and is unrelated to <code>APS_AUTH_MODE</code>.</p>",
+                    },
+                    ssa: {
+                        label: "SSA",
+                        blurb:
+                            "<strong>Auth0 login + Secure Service Account.</strong> Auth0 users are let in, and the server calls APS as one non-human Autodesk identity via a signed JWT assertion.",
+                        intro:
+                            "<p>Like 2LO, Layer 2 is shared and needs no interactive step — but the service account is a real Autodesk identity that can be invited to hubs and projects.</p>" +
+                            "<p>Needs <code>APS_CLIENT_ID</code>, <code>APS_SA_ID</code>, <code>APS_SA_KEY_ID</code> and <code>APS_SA_PRIVATE_KEY</code>.</p>",
+                    },
+                },
+                build(mode, f) {
+                    const pkce = mode === "pkce";
+                    const shared = mode === "2lo" || mode === "ssa";
+
+                    f.phase("discover")
+                        .req("client", "server", "POST /mcp (no token)", {
+                            packet: "initialize",
+                            title: "The client connects without a token",
+                            body: "<p>The user adds <code>PUBLIC_URL/mcp</code> as a remote (Streamable HTTP) server. The first request carries no credentials.</p>",
+                            ref: [".vscode/mcp.json", "aps-mcp-server-remote-auth0/src/index.ts:54"],
+                        })
+                        .res("server", "client", "401 + WWW-Authenticate", {
+                            title: "401 points at the resource metadata",
+                            body:
+                                "<p><code>requireBearerAuth</code> rejects the request, and the <code>WWW-Authenticate</code> header tells the client where to learn how to authenticate.</p>",
+                            code:
+                                `HTTP/1.1 401 Unauthorized\nWWW-Authenticate: Bearer error="invalid_token",\n  error_description="Missing Authorization header",\n` +
+                                `  resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`,
+                            ref: "aps-mcp-server-remote-auth0/src/index.ts:40",
+                        })
+                        .req("client", "server", "GET /.well-known/oauth-protected-resource/mcp", {
+                            title: "Fetch the protected-resource metadata",
+                            body: "<p>RFC 9728: the resource server publishes which authorization server(s) issue tokens for it.</p>",
+                        })
+                        .res("server", "client", "authorization_servers: [Auth0]", {
+                            packet: "JSON",
+                            title: "Auth0 is the authorization server",
+                            body:
+                                "<p><code>mcpAuthMetadataRouter</code> serves this document. The <code>resource</code> value — <code>PUBLIC_URL/mcp</code> — doubles as the Auth0 API identifier (audience), so they must match exactly.</p>",
+                            code: `{\n  "resource": "https://mcp.example.com/mcp",\n  "authorization_servers": ["https://AUTH0_DOMAIN/"]\n}`,
+                            ref: ["aps-mcp-server-remote-auth0/src/index.ts:29", "aps-mcp-server-remote-auth0/src/index.ts:16"],
+                        })
+                        .req("client", "auth0", "GET /.well-known/openid-configuration", {
+                            title: "Discover Auth0's endpoints",
+                            body:
+                                "<p>The client reads Auth0's metadata to find its authorize and token endpoints. The server also fetched this at startup " +
+                                "(<code>fetchOAuthMetadata</code>) and re-publishes it for clients that look it up on the resource server instead.</p>",
+                            ref: ["aps-mcp-server-remote-auth0/src/index.ts:31", "shared/src/util/fetch-oauth-metadata.ts:8"],
+                        })
+                        .res("auth0", "client", "endpoints, CIMD supported", {
+                            packet: "JSON",
+                            title: "Auth0 supports Client ID Metadata Documents",
+                            body:
+                                "<p>No Dynamic Client Registration: the Auth0 tenant has <em>Client ID Metadata Document Registration</em> and the " +
+                                "<em>Resource Parameter Compatibility Profile</em> enabled, as the MCP 2026-07-28 spec expects.</p>",
+                            code:
+                                `{\n  "issuer": "https://AUTH0_DOMAIN/",\n  "authorization_endpoint": "https://AUTH0_DOMAIN/authorize",\n  "token_endpoint": "https://AUTH0_DOMAIN/oauth/token",\n` +
+                                `  "client_id_metadata_document_supported": true,\n  "code_challenge_methods_supported": ["S256"]\n}`,
+                            ref: "aps-mcp-server-remote-auth0/README.md",
+                        });
+
+                    f.phase("idp")
+                        .self("client", "PKCE pair + authorize URL", {
+                            hold: [["client", "code_verifier · MCP"]],
+                            title: "The client prepares an OAuth 2.1 request",
+                            body:
+                                "<p>The <code>client_id</code> is a URL — the client's metadata document. PKCE is mandatory, and the RFC 8707 <code>resource</code> parameter " +
+                                "names this MCP server so the token is audience-bound to it.</p>",
+                            code:
+                                `https://AUTH0_DOMAIN/authorize\n  ?response_type=code\n  &client_id=${CLIENT_ID}\n  &redirect_uri=http://127.0.0.1:33418/\n` +
+                                `  &resource=https://mcp.example.com/mcp\n  &code_challenge=q2Xk…&code_challenge_method=S256\n  &state=a81e…`,
+                        })
+                        .req("client", "browser", "open /authorize", {
+                            packet: "URL",
+                            title: "The client opens the browser",
+                            body: "<p>The user signs in to Auth0 in their browser, not inside the MCP client.</p>",
+                        })
+                        .req("browser", "auth0", "GET /authorize", {
+                            packet: "client_id",
+                            title: "Browser hits Auth0's authorize endpoint",
+                        })
+                        .self("auth0", "fetch client_id metadata (CIMD)", {
+                            title: "Auth0 resolves the client from its URL",
+                            body:
+                                "<p>Auth0 dereferences the <code>client_id</code> URL (hosted by the client's vendor) and checks <code>redirect_uri</code> against the document. " +
+                                "Nothing was pre-registered — any CIMD-capable MCP client can connect.</p>",
+                            code: `GET ${CLIENT_ID}\n\n{\n  "client_id": "${CLIENT_ID}",\n  "client_name": "Example MCP client",\n  "redirect_uris": ["http://127.0.0.1/"],\n  "token_endpoint_auth_method": "none"\n}`,
+                        })
+                        .res("auth0", "browser", "Auth0 login + consent", {
+                            title: "User authenticates with Auth0",
+                            body: "<p>Whatever the tenant is configured for — database users, social logins, enterprise SSO.</p>",
+                        })
+                        .req("browser", "auth0", "credentials + Allow", {
+                            title: "User approves",
+                        })
+                        .res("auth0", "browser", "302 → client redirect_uri", {
+                            packet: "code",
+                            title: "Auth0 redirects back with a code",
+                            code: "HTTP/1.1 302 Found\nLocation: http://127.0.0.1:33418/?code=Xy7…&state=a81e…",
+                        })
+                        .req("browser", "client", "code + state", {
+                            packet: "code",
+                            title: "The code reaches the MCP client",
+                            body: "<p>Via the client's own loopback listener or app URL scheme. The client checks <code>state</code>.</p>",
+                        })
+                        .req("client", "auth0", "POST /oauth/token", {
+                            packet: "code+verifier",
+                            drop: [["client", "code_verifier · MCP"]],
+                            title: "Redeem the code",
+                            body: "<p>A public client: the <code>code_verifier</code> is the proof, no secret.</p>",
+                            code:
+                                `POST https://AUTH0_DOMAIN/oauth/token\n\ngrant_type=authorization_code&code=Xy7…\n&client_id=${CLIENT_ID}\n` +
+                                `&redirect_uri=http://127.0.0.1:33418/\n&code_verifier=M25iVXpK…\n&resource=https://mcp.example.com/mcp`,
+                        })
+                        .res("auth0", "client", "access token (JWT)", {
+                            packet: "JWT",
+                            hold: [["client", "Auth0 JWT"]],
+                            title: "Auth0 issues an audience-bound JWT",
+                            body: "<p>Signed by Auth0, <code>aud</code> = this MCP server. It is useless against any other resource — including APS.</p>",
+                            code: `{\n  "iss": "https://AUTH0_DOMAIN/",\n  "sub": "auth0|64f1c2…",\n  "aud": "https://mcp.example.com/mcp",\n  "azp": "${CLIENT_ID}",\n  "exp": 1790000000\n}`,
+                        });
+
+                    f.phase("verify")
+                        .req("client", "server", "tools/call + Bearer JWT", {
+                            packet: "Bearer",
+                            title: "Every request now carries the JWT",
+                            body:
+                                "<p>The client re-initializes with <code>Authorization: Bearer …</code>, then the model calls <code>list-projects</code>. " +
+                                "There's no MCP session: each request is authenticated on its own.</p>",
+                            ref: "aps-mcp-server-remote-auth0/src/index.ts:54",
+                        })
+                        .req("server", "auth0", "GET /.well-known/jwks.json", {
+                            title: "Fetch Auth0's signing keys",
+                            body: "<p><code>createRemoteJWKSet</code> caches the keys, so this only happens on first use or when Auth0 rotates to an unknown <code>kid</code>.</p>",
+                            ref: "aps-mcp-server-remote-auth0/src/auth0.ts:18",
+                        })
+                        .res("auth0", "server", "public keys (JWKS)", {
+                            packet: "JWKS",
+                            title: "Keys returned",
+                        })
+                        .self("server", "jwtVerify → sub", {
+                            title: "Verify the JWT locally",
+                            body:
+                                "<p>Checks signature, <code>iss</code>, <code>aud</code> and expiry — a failure is an <code>OAuthError</code>, so the client gets a 401 again. " +
+                                "A token without <code>sub</code> is rejected too: <code>sub</code> keys every APS identity below.</p>" +
+                                "<p><code>createMcpHandler</code> then builds a fresh MCP server for this request, bound to that <code>sub</code>.</p>",
+                            code: `jwtVerify(token, jwks, {\n  issuer: "https://AUTH0_DOMAIN/",\n  audience: "https://mcp.example.com/mcp",\n})  →  extra: { sub: "auth0|64f1c2…" }`,
+                            ref: ["aps-mcp-server-remote-auth0/src/auth0.ts:23", "aps-mcp-server-remote-auth0/src/auth0.ts:29", "aps-mcp-server-remote-auth0/src/index.ts:47"],
+                        });
+
+                    const sharedBody = (provider) =>
+                        `<p>In <code>${mode}</code> mode <code>createApsSignInRelay</code> built one <code>${provider}</code> at startup, and <code>providerFor(sub)</code> returns it for <em>every</em> Auth0 user. ` +
+                        "The Auth0 identity decides <em>whether</em> you may call the tools; APS always sees the same identity.</p>";
+
+                    if (mode === "2lo") {
+                        f.phase("aps");
+                        ApsSteps.appToken(f, P, { pickBody: sharedBody("AppAuthProvider") });
+                    } else if (mode === "ssa") {
+                        f.phase("aps");
+                        ApsSteps.serviceToken(f, P, { pickBody: sharedBody("ServiceAuthProvider") });
+                    } else {
+                        f.phase("aps").self("server", "providerFor(sub) → NotSignedIn", {
+                            title: "This Auth0 user has no APS session yet",
+                            body:
+                                "<p><code>providerFor(sub)</code> memoizes one <code>ThreeLeggedAuthProvider</code> per Auth0 user in an LRU cache with a 12 h <em>sliding</em> TTL, " +
+                                "so active users are never cut off and idle ones don't pile up refresh tokens. A new one has no token, so <code>getAccessToken()</code> throws <code>NotSignedInError</code>.</p>",
+                            ref: ["aps-mcp-server-remote-auth0/src/auth0.ts:54", "aps-mcp-server-remote-auth0/src/auth0.ts:65", "aps-mcp-server-remote-auth0/src/auth0.ts:77"],
+                        });
+
+                        f.phase("signin").self("server", "pendingApsLogins[state] = sub", {
+                            hold: [["server", "state → sub"]],
+                            title: "Remember whose login this is",
+                            body:
+                                "<p>The APS callback will arrive from the browser <em>without</em> any Auth0 token, so a random <code>state</code> is the only link back to the Auth0 user. " +
+                                "Pending logins expire after 10 minutes (APS codes last 5).</p>",
+                            ref: ["aps-mcp-server-remote-auth0/src/auth0.ts:63", "aps-mcp-server-remote-auth0/src/auth0.ts:83"],
+                        });
+                        ApsSteps.authUrl(f, P, pkce, {
+                            redirectUri: CALLBACK,
+                            stateNote: "The redirect goes to this server's public <code>/auth/callback</code>, which must be registered on the APS app.",
+                        });
+                        f.res("server", "client", "tool result: sign-in link", {
+                            packet: "URL",
+                            title: "Hand the link back instead of data",
+                            body: "<p>The tool call succeeds with <em>“Please sign in with your Autodesk account to continue: https://…”</em>.</p>",
+                            ref: "aps-mcp-server-remote-auth0/src/auth0.ts:86",
+                        }).req("client", "browser", "user opens the link", {
+                            packet: "click",
+                            title: "The user opens the link",
+                        });
+                        ApsSteps.authorize(f, P, { redirectLabel: "PUBLIC_URL/auth/callback", redirectUri: CALLBACK, pkce });
+                        f.req("browser", "server", "GET /auth/callback?code&state", {
+                            packet: "code",
+                            title: "The redirect reaches the MCP server",
+                            body: "<p>An ordinary public route — not behind <code>requireBearerAuth</code>, since the browser has no Auth0 token.</p>",
+                            ref: "aps-mcp-server-remote-auth0/src/auth0.ts:94",
+                        }).self("server", "state → sub, delete", {
+                            drop: [["server", "state → sub"]],
+                            title: "Map the callback back to the Auth0 user",
+                            body:
+                                "<p>An unknown or expired <code>state</code> fails with a generic “Sign-in failed” page; details go only to the log. " +
+                                "The entry is deleted, so each state can be used once.</p>",
+                            ref: "aps-mcp-server-remote-auth0/src/auth0.ts:98",
+                        });
+                        ApsSteps.exchangeCode(f, P, pkce, { holdLabel: "APS access + refresh · per sub" });
+                        f.res("server", "browser", "“Signed in.”", {
+                            title: "Tell the user to go back to the assistant",
+                            ref: "aps-mcp-server-remote-auth0/src/auth0.ts:108",
+                        });
+
+                        f.phase("retry")
+                            .req("client", "server", "retry tools/call + Bearer JWT", {
+                                packet: "Bearer",
+                                title: "The user asks the assistant to try again",
+                                body: "<p>The JWT is verified again (keys already cached). Same <code>sub</code> → same cached provider, which now has a token.</p>",
+                            })
+                            .self("server", "getAccessToken() ✓", {
+                                title: "APS session is ready",
+                                body: "<p>Returns the cached access token, refreshing it first if it's within 60 s of expiry.</p>",
+                                ref: "shared/src/auth/three-legged-auth-provider.ts:64",
+                            });
+                    }
+
+                    f.phase("data");
+                    ApsSteps.listProjects(f, P, {
+                        tokenNote: "The Auth0 JWT stops at this server — it is never forwarded to APS, which only ever sees an APS-issued token.",
+                    });
+
+                    f.phase(null).note(
+                        shared ? "Later requests: verify the JWT locally, reuse the shared cached APS token." : "Later requests: verify the JWT locally, then use that sub's APS session (refreshed silently).",
+                        {
+                            title: "Subsequent tool calls",
+                            body:
+                                "<p>The two layers expire independently. An expired Auth0 JWT gets a 401 and the client refreshes or re-authenticates with Auth0; " +
+                                (shared
+                                    ? "the APS token is re-requested on demand.</p>"
+                                    : "an expired APS session produces a new sign-in link.</p><p>The per-user cache lives in this one process — scaling out means moving it to a shared store.</p>"),
+                        },
+                    );
+                },
+            });
+        </script>
+    </body>
+</html>

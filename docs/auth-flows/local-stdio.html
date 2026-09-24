@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Local MCP server (STDIO) · APS MCP auth flows</title>
+        <link rel="stylesheet" href="flow.css" />
+    </head>
+    <body>
+        <div id="app"></div>
+        <script src="flow.js"></script>
+        <script src="aps-steps.js"></script>
+        <script>
+            const { colors, phaseColors } = ApsSteps;
+            const P = { client: "client", server: "server", browser: "browser", apsAuth: "apsAuth", apsData: "apsData" };
+            const CALLBACK = "http://localhost:8080/callback";
+
+            Flow.render({
+                title: "Local MCP server over STDIO",
+                subtitle:
+                    "<code>aps-mcp-server-local</code> — the MCP client spawns the server as a child process. There is <strong>no MCP-layer auth</strong>: " +
+                    "whoever can launch the process is trusted. Only the server → APS leg is authenticated, as selected by <code>APS_AUTH_MODE</code>.",
+                size: [1120, 660],
+                zones: [
+                    { label: "User's machine", x: 20, y: 20, w: 700, h: 580, color: colors.browser },
+                    { label: "MCP clients", x: 42, y: 56, w: 206, h: 316, color: colors.client, minor: true },
+                    { label: "Autodesk Platform Services", x: 760, y: 20, w: 340, h: 580, color: colors.apsAuth },
+                ],
+                nodes: [
+                    { id: "claude", label: "Claude Desktop", sub: "MCP client", x: 145, y: 120, color: colors.client, client: true },
+                    { id: "vscode", label: "VS Code", sub: "GitHub Copilot agent", x: 145, y: 215, color: colors.client, client: true },
+                    { id: "claude-code", label: "Claude Code", sub: "CLI agent", x: 145, y: 310, color: colors.client, client: true },
+                    { id: "browser", label: "Web browser", sub: "used by the signed-in user", x: 145, y: 505, color: colors.browser },
+                    { id: "server", label: "aps-mcp-server-local", sub: "child process · stdio", x: 470, y: 215, w: 196, color: colors.server },
+                    { id: "loopback", label: "Loopback listener", sub: "127.0.0.1:8080/callback", x: 470, y: 420, w: 196, color: colors.loopback },
+                    { id: "apsAuth", label: "APS Authentication", sub: "/authentication/v2", x: 930, y: 170, w: 190, color: colors.apsAuth },
+                    { id: "apsData", label: "Data Management API", sub: "/project/v1 · /data/v1", x: 930, y: 430, w: 190, color: colors.apsData },
+                ],
+                phases: {
+                    mcp: { label: "MCP client ↔ server · stdio, no MCP auth", color: phaseColors.mcp },
+                    aps: { label: "Server ↔ APS · resolve identity", color: phaseColors.aps },
+                    signin: { label: "APS sign-in · loopback redirect (RFC 8252)", color: phaseColors.signin },
+                    retry: { label: "Retry the tool call", color: phaseColors.retry },
+                    data: { label: "Tool call → Data Management API", color: phaseColors.data },
+                },
+                modes: {
+                    "2lo": {
+                        label: "2LO",
+                        blurb: "<strong>2-legged OAuth (client credentials).</strong> The server calls APS as the <em>application</em> — no user, no browser, no sign-in.",
+                        intro:
+                            "<p>The simplest combination in the repo: a local process with an app-wide APS identity.</p>" +
+                            "<p>Needs <code>APS_CLIENT_ID</code> + <code>APS_CLIENT_SECRET</code>. The app sees only what it has been provisioned into (e.g. an ACC account's custom integrations).</p>",
+                    },
+                    "3lo": {
+                        label: "3LO",
+                        blurb:
+                            "<strong>3-legged OAuth, confidential client.</strong> The first tool call returns a sign-in link; the user signs in in the browser and APS redirects to a short-lived listener on <code>127.0.0.1</code>.",
+                        intro:
+                            "<p>APS acts on behalf of the signed-in Autodesk user. Sign-in is <em>lazy</em>: nothing happens until a tool actually needs a token.</p>" +
+                            "<p>Needs <code>APS_CLIENT_ID</code>, <code>APS_CLIENT_SECRET</code> and a loopback <code>APS_CALLBACK_URL</code> such as <code>http://localhost:8080/callback</code>.</p>",
+                    },
+                    pkce: {
+                        label: "PKCE",
+                        blurb:
+                            "<strong>3-legged OAuth, public client (RFC 7636).</strong> Same as 3LO, but no client secret is stored — each login is proved with a one-time <code>code_verifier</code>.",
+                        intro:
+                            "<p>The right choice for a server that runs on end-user machines, where a client secret can't be kept secret.</p>" +
+                            "<p>Same <code>ThreeLeggedAuthProvider</code> class as 3LO — constructing it <em>without</em> a secret is what makes it the PKCE flow.</p>",
+                    },
+                    ssa: {
+                        label: "SSA",
+                        blurb:
+                            "<strong>Secure Service Account.</strong> A non-human Autodesk identity: the server signs a JWT with the account's private key and trades it for a token.",
+                        intro:
+                            "<p>Like 2LO there is no interactive step, but the token belongs to a real Autodesk identity that can be invited to hubs and projects like a user.</p>" +
+                            "<p>Needs <code>APS_CLIENT_ID</code>, <code>APS_SA_ID</code>, <code>APS_SA_KEY_ID</code> and <code>APS_SA_PRIVATE_KEY</code>.</p>",
+                    },
+                },
+                build(mode, f) {
+                    const pkce = mode === "pkce";
+
+                    f.phase("mcp")
+                        .req("client", "server", "spawn + initialize", {
+                            packet: "stdio",
+                            title: "The MCP client launches the server",
+                            body:
+                                "<p>The client (configured e.g. in <code>.vscode/mcp.json</code>) runs <code>npm start</code> and speaks JSON-RPC over stdin/stdout. " +
+                                "No bearer token and no OAuth discovery — the OS process boundary is the trust boundary.</p>",
+                            ref: [".vscode/mcp.json", "aps-mcp-server-local/src/index.ts:46"],
+                        })
+                        .res("server", "client", "capabilities, tools/list", {
+                            title: "Server advertises its tools",
+                            body: "<p><code>list-projects</code> and <code>list-contents</code>, implemented once in <code>shared/</code> and reused by every example.</p>",
+                            ref: "shared/src/tools/register.ts",
+                        })
+                        .req("client", "server", "tools/call list-projects", {
+                            packet: "JSON-RPC",
+                            title: "The model calls a tool",
+                            body: "<p>Every tool handler is wrapped by <code>withAuth</code>, which resolves an APS identity <em>before</em> the handler runs.</p>",
+                            ref: "aps-mcp-server-local/src/index.ts:20",
+                        });
+
+                    if (mode === "2lo") {
+                        f.phase("aps");
+                        ApsSteps.appToken(f, P);
+                    } else if (mode === "ssa") {
+                        f.phase("aps");
+                        ApsSteps.serviceToken(f, P);
+                    } else {
+                        f.phase("aps").self("server", "getAccessToken() → NotSignedIn", {
+                            title: "No APS session yet",
+                            body:
+                                `<p><code>APS_AUTH_MODE=${mode}</code> produced a <code>ThreeLeggedAuthProvider</code>${pkce ? " without a client secret" : ""}. ` +
+                                "It holds no token yet, so <code>getAccessToken()</code> throws <code>NotSignedInError</code> — the only error <code>withAuth</code> treats as “go sign in”.</p>",
+                            ref: ["aps-mcp-server-local/src/index.ts:22", "shared/src/auth/three-legged-auth-provider.ts:66"],
+                        });
+
+                        f.phase("signin").req("server", "loopback", "listen 127.0.0.1:8080", {
+                            packet: "state",
+                            hold: [["loopback", "state"]],
+                            title: "Start a one-shot callback listener",
+                            body:
+                                "<p><code>beginInteractiveSignIn()</code> derives host, port and path from <code>APS_CALLBACK_URL</code> and refuses anything that isn't " +
+                                "<code>localhost</code>/<code>127.0.0.1</code> — the listener is unauthenticated, so it must never be reachable off the machine.</p>" +
+                                "<p>It generates a random <code>state</code> and gives up (releasing the port) after 5 minutes.</p>",
+                            ref: ["aps-mcp-server-local/src/login.ts:19", "aps-mcp-server-local/src/login.ts:38"],
+                        });
+                        ApsSteps.authUrl(f, P, pkce, {
+                            redirectUri: CALLBACK,
+                            stateNote: "The random <code>state</code> ties the eventual redirect back to <em>this</em> request, so a stray or forged callback can't complete the sign-in.",
+                        });
+                        f.res("server", "client", "tool result: sign-in link", {
+                            packet: "URL",
+                            title: "Hand the link back instead of data",
+                            body:
+                                "<p>The tool call succeeds with a text result: <em>“Please sign in with your Autodesk account to continue, then try again: https://…”</em>.</p>" +
+                                "<p>The pending sign-in is memoized, so a second tool call meanwhile gets the same link instead of a second listener. (MCP URL elicitation could replace this later.)</p>",
+                            ref: "aps-mcp-server-local/src/index.ts:30",
+                        }).req("client", "browser", "user opens the link", {
+                            packet: "click",
+                            title: "The user opens the link",
+                            body: "<p>The assistant shows the URL; the user opens it in their browser.</p>",
+                        });
+                        ApsSteps.authorize(f, P, { redirectLabel: "localhost:8080/callback", redirectUri: CALLBACK, pkce });
+                        f.req("browser", "loopback", "GET /callback?code&state", {
+                            packet: "code",
+                            title: "The redirect hits the loopback listener",
+                            body: "<p>The browser follows APS's redirect to <code>127.0.0.1</code> — the code never leaves the user's machine except to go back to APS.</p>",
+                            ref: "shared/src/auth/callback-server.ts:29",
+                        })
+                            .self("loopback", "validate state + code", {
+                                title: "Validate the callback",
+                                body:
+                                    "<p>Rejects an <code>error</code> response, a <code>state</code> mismatch (possible CSRF) or a missing <code>code</code>. " +
+                                    "Requests to any other path (e.g. <code>/favicon.ico</code>) just get a 404.</p>",
+                                ref: "shared/src/auth/callback-server.ts:49",
+                            })
+                            .res("loopback", "browser", "“Authorization complete”", {
+                                title: "Tell the user they can close the tab",
+                                body: "<p>Sent with <code>Connection: close</code>, and the promise only settles once the response has flushed.</p>",
+                                ref: "shared/src/auth/callback-server.ts:40",
+                            })
+                            .res("loopback", "server", "resolve(code), close()", {
+                                packet: "code",
+                                drop: [["loopback", "state"]],
+                                title: "Hand the code to the server and shut down",
+                                body: "<p>The listener's <code>code</code> promise resolves; the server closes and releases the port whether sign-in succeeded or failed.</p>",
+                                ref: ["shared/src/auth/callback-server.ts:78", "aps-mcp-server-local/src/login.ts:52"],
+                            });
+                        ApsSteps.exchangeCode(f, P, pkce, { holdLabel: "APS access + refresh · user" });
+
+                        f.phase("retry")
+                            .req("client", "server", "retry tools/call", {
+                                packet: "JSON-RPC",
+                                title: "The user asks the assistant to try again",
+                                body: "<p>Same tool call as before. This time <code>withAuth</code> finds a valid token and runs the handler.</p>",
+                                ref: "aps-mcp-server-local/src/index.ts:42",
+                            })
+                            .self("server", "getAccessToken() ✓", {
+                                title: "APS session is ready",
+                                body: "<p>Returns the cached access token, refreshing it first if it's within 60 s of expiry.</p>",
+                                ref: "shared/src/auth/three-legged-auth-provider.ts:64",
+                            });
+                    }
+
+                    f.phase("data");
+                    ApsSteps.listProjects(f, P);
+
+                    f.phase(null).note(
+                        mode === "2lo" || mode === "ssa"
+                            ? "Later tool calls reuse the cached token until ~60 s before expiry, then request a new one."
+                            : "Later tool calls reuse the token and refresh it silently — until the refresh token expires or is revoked.",
+                        {
+                            title: "Subsequent tool calls",
+                            body:
+                                "<p>All state lives in the one local process. Restarting the MCP client (and thus the server) forgets the token" +
+                                (mode === "2lo" || mode === "ssa" ? ", which is harmless — it's re-requested on demand.</p>" : ", so the user signs in again.</p>"),
+                        },
+                    );
+                },
+            });
+        </script>
+    </body>
+</html>
