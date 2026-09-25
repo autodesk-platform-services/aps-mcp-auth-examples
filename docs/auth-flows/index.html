@@ -4,6 +4,13 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>APS MCP auth flows</title>
+        <script>
+            // Served as the directory index at ".../auth-flows" (no trailing slash), relative URLs would
+            // resolve against the parent directory, so redirect to ".../auth-flows/" first.
+            if (!location.pathname.endsWith("/") && !location.pathname.endsWith(".html")) {
+                location.replace(`${location.pathname}/${location.search}${location.hash}`);
+            }
+        </script>
         <link rel="stylesheet" href="flow.css" />
     </head>
     <body>
